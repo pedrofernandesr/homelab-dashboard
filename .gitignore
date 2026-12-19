@@ -1,0 +1,8 @@
+telegram.json
+projects.json
+metrics.db
+*.db
+*.log
+.env
+__pycache__/
+*.pyc

@@ -1,0 +1,8 @@
+{
+  "app-exemplo": {
+    "name": "Meu App",
+    "dir": "/home/usuario/apps/meu-app",
+    "port": 3000,
+    "public_url": null
+  }
+}
