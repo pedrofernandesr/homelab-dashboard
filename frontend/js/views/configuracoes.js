@@ -125,8 +125,8 @@ export const configuracoesView = {
               <span class="field-hint">Apenas mensagens vindas deste Chat ID podem executar comandos no servidor.</span>
             </div>
 
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
-              <button type="submit" class="btn btn-primary" id="cfgTgSaveBtn" style="flex:1">
+            <div class="tg-form-actions">
+              <button type="submit" class="btn btn-primary" id="cfgTgSaveBtn" style="padding:0 20px">
                 <span>Salvar Configuração</span>
               </button>
               <button type="button" class="btn btn-secondary" id="cfgTgTestBtn">
@@ -151,7 +151,7 @@ export const configuracoesView = {
               </p>
             </div>
 
-            <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <div class="power-actions">
               <button type="button" class="btn btn-danger" id="cfgRebootBtn">
                 ${iconSvg("rotate-ccw", 16)}
                 <span>Reiniciar Servidor</span>
@@ -321,8 +321,16 @@ export const configuracoesView = {
     const d = state.stats;
     if (!d) return;
 
-    // Screen state badge
+    // Screen state badge and button active state
     const scrBadge = container.querySelector("#cfgScreenBadge");
+    const onBtn = container.querySelector("#cfgScreenOnBtn");
+    const offBtn = container.querySelector("#cfgScreenOffBtn");
+    if (onBtn && onBtn.dataset.loading !== "1") {
+      onBtn.disabled = d.screen === "on";
+    }
+    if (offBtn && offBtn.dataset.loading !== "1") {
+      offBtn.disabled = d.screen === "off";
+    }
     if (scrBadge) {
       if (d.screen === "on") {
         scrBadge.className = "badge badge-ok";
@@ -351,6 +359,9 @@ export const configuracoesView = {
           brightHint.textContent = `Hardware: ${bl.raw} / ${bl.max} níveis.`;
         }
       } else {
+        slider.disabled = true;
+        slider.value = "0";
+        slider.style.setProperty("--pct", "0%");
         brightVal.innerHTML = `<span class="val-missing">${MISSING}</span>`;
         if (brightHint) {
           brightHint.textContent = "Controlador /sys/class/backlight/intel_backlight indisponível neste ambiente.";
@@ -371,13 +382,12 @@ export const configuracoesView = {
         `;
       } else {
         evSlot.innerHTML = `
-          <div class="table-scroll" style="max-height:210px">
+          <div class="table-scroll" style="max-height:220px">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Horário</th>
-                  <th>Origem</th>
-                  <th>Estado</th>
+                  <th>Origem e Horário</th>
+                  <th style="text-align:right">Estado</th>
                 </tr>
               </thead>
               <tbody>
@@ -385,10 +395,12 @@ export const configuracoesView = {
                   .map((ev) => {
                     const isOn = ev.state === "on";
                     return `
-                      <tr>
-                        <td class="mono">${escapeHtml(fmtDateTimeShort(ev.ts))}</td>
-                        <td>${escapeHtml(SOURCE_LABELS[ev.source] || ev.source)}</td>
+                      <tr style="height:48px">
                         <td>
+                          <div style="font-weight:500">${escapeHtml(SOURCE_LABELS[ev.source] || ev.source)}</div>
+                          <div class="mono" style="font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(fmtDateTimeShort(ev.ts))}</div>
+                        </td>
+                        <td style="text-align:right;width:104px">
                           <span class="badge ${isOn ? "badge-ok" : "badge-warn"}">
                             <span class="dot ${isOn ? "dot-ok" : "dot-warn"}"></span>
                             <span>${isOn ? "Acesa" : "Apagada"}</span>

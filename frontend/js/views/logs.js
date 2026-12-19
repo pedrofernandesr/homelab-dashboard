@@ -80,7 +80,7 @@ export const logsView = {
             ${iconSvg("download", 16)}
             <span>Baixar</span>
           </button>
-          <button type="button" class="btn btn-primary" id="logRefreshBtn">
+          <button type="button" class="btn btn-secondary" id="logRefreshBtn">
             ${iconSvg("refresh", 16)}
             <span>Atualizar</span>
           </button>
@@ -89,21 +89,25 @@ export const logsView = {
 
       <section class="card">
         <div class="log-toolbar">
-          <div style="min-width:200px">
+          <div style="min-width:245px;flex:1">
             <label for="logProjectSelect" class="sr-only">Selecionar projeto</label>
             <select id="logProjectSelect" class="select"></select>
           </div>
 
-          <div class="log-toolbar-grow input-icon-wrap">
+          <div class="log-toolbar-grow input-icon-wrap" style="flex:2">
             ${iconSvg("search", 16)}
             <label for="logSearchInput" class="sr-only">Buscar nos logs</label>
             <input
               id="logSearchInput"
-              type="search"
+              type="text"
               class="input"
+              style="padding-right:34px"
               placeholder="Filtrar por termo, rota ou mensagem..."
               autocomplete="off"
             />
+            <button type="button" class="input-clear-btn" id="logSearchClearBtn" aria-label="Limpar busca">
+              ${iconSvg("x", 14)}
+            </button>
           </div>
 
           <div class="segmented" role="group" aria-label="Filtrar por nível">
@@ -142,13 +146,27 @@ export const logsView = {
       this._fetchLogs(container, true);
     });
 
+    const searchClearBtn = container.querySelector("#logSearchClearBtn");
     searchEl.addEventListener("input", () => {
+      if (searchClearBtn) {
+        searchClearBtn.classList.toggle("visible", searchEl.value.length > 0);
+      }
       window.clearTimeout(this._debounceTimer);
       this._debounceTimer = window.setTimeout(() => {
         this._query = searchEl.value.trim();
         this._renderLines(container);
       }, 180);
     });
+
+    if (searchClearBtn) {
+      searchClearBtn.addEventListener("click", () => {
+        searchEl.value = "";
+        searchClearBtn.classList.remove("visible");
+        this._query = "";
+        this._renderLines(container);
+        searchEl.focus();
+      });
+    }
 
     container.querySelectorAll("[data-log-level]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -323,6 +341,18 @@ export const logsView = {
     const truncEl = container.querySelector("#logTruncNote");
     if (!viewport) return;
 
+    const counts = { all: this._lines.length, error: 0, warn: 0, info: 0 };
+    for (const ln of this._lines) {
+      counts[ln.level] = (counts[ln.level] || 0) + 1;
+    }
+    const baseLabels = { all: "Todos", error: "Erro", warn: "Aviso", info: "Info" };
+    container.querySelectorAll("[data-log-level]").forEach((btn) => {
+      const lv = btn.getAttribute("data-log-level");
+      if (lv && baseLabels[lv]) {
+        btn.textContent = counts.all > 0 ? `${baseLabels[lv]} (${counts[lv] || 0})` : baseLabels[lv];
+      }
+    });
+
     viewport.replaceChildren();
 
     if (!this._currentPid) {
@@ -416,11 +446,18 @@ export const logsView = {
 
       const txt = document.createElement("span");
       txt.className = "log-text";
+      if (item.text.startsWith("(") && item.text.endsWith(")")) {
+        txt.style.color = "var(--text-muted)";
+      }
       txt.appendChild(buildHighlightedNodes(item.text, this._query));
 
       row.append(num, txt);
       frag.appendChild(row);
     }
+    const eof = document.createElement("div");
+    eof.className = "log-eof";
+    eof.textContent = "-- Fim do buffer recente --";
+    frag.appendChild(eof);
     viewport.appendChild(frag);
 
     if (this._autoScroll) {

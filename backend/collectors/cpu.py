@@ -14,27 +14,41 @@ def read_int(path: Path) -> int | None:
         return None
 
 
-def sample_cpu() -> tuple[int, int] | None:
-    """Sample aggregate CPU idle and total jiffies from /proc/stat."""
+def _parse_stat_fields(parts: list[str]) -> tuple[int, int] | None:
+    if len(parts) < 4:
+        return None
+    vals = [int(x) for x in parts]
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    return idle, sum(vals)
+
+
+def sample_cpu() -> tuple[tuple[int, int], list[tuple[int, int]]] | None:
+    """Sample aggregate and per-core CPU idle and total jiffies from /proc/stat."""
     try:
+        agg: tuple[int, int] | None = None
+        cores: list[tuple[int, int]] = []
         with open("/proc/stat", "r", encoding="utf-8") as handle:
-            parts = handle.readline().split()[1:]
-        if len(parts) < 4:
+            for line in handle:
+                tokens = line.split()
+                if not tokens:
+                    continue
+                tag = tokens[0]
+                if tag == "cpu":
+                    agg = _parse_stat_fields(tokens[1:])
+                elif tag.startswith("cpu") and tag[3:].isdigit():
+                    parsed = _parse_stat_fields(tokens[1:])
+                    if parsed is not None:
+                        cores.append(parsed)
+                elif agg is not None:
+                    break
+        if agg is None:
             return None
-        vals = [int(x) for x in parts]
-        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
-        return idle, sum(vals)
+        return agg, cores
     except (OSError, ValueError, IndexError):
         return None
 
 
-def compute_cpu_percent(
-    s1: tuple[int, int] | None,
-    s2: tuple[int, int] | None,
-) -> float | None:
-    """Compute CPU utilization percentage between two /proc/stat samples."""
-    if s1 is None or s2 is None:
-        return None
+def _calc_pct(s1: tuple[int, int], s2: tuple[int, int]) -> float:
     idle1, total1 = s1
     idle2, total2 = s2
     diff_total = total2 - total1
@@ -42,6 +56,29 @@ def compute_cpu_percent(
         return 0.0
     pct = (1.0 - (idle2 - idle1) / diff_total) * 100.0
     return round(max(0.0, min(100.0, pct)), 1)
+
+
+def compute_cpu_percent(
+    s1: tuple[tuple[int, int], list[tuple[int, int]]] | None,
+    s2: tuple[tuple[int, int], list[tuple[int, int]]] | None,
+) -> float | None:
+    """Compute aggregate CPU utilization percentage between two /proc/stat samples."""
+    if s1 is None or s2 is None:
+        return None
+    return _calc_pct(s1[0], s2[0])
+
+
+def compute_cpu_cores_percent(
+    s1: tuple[tuple[int, int], list[tuple[int, int]]] | None,
+    s2: tuple[tuple[int, int], list[tuple[int, int]]] | None,
+) -> list[float]:
+    """Compute per-core CPU utilization percentages between two /proc/stat samples."""
+    if s1 is None or s2 is None:
+        return []
+    c1, c2 = s1[1], s2[1]
+    if not c1 or len(c1) != len(c2):
+        return []
+    return [_calc_pct(a, b) for a, b in zip(c1, c2)]
 
 
 def read_cpu_freqs() -> list[float]:

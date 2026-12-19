@@ -128,6 +128,13 @@ export function openDestructiveModal({
     confirmBtn.disabled = input.value.trim().toUpperCase() !== confirmWord.toUpperCase();
   });
 
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !confirmBtn.disabled) {
+      ev.preventDefault();
+      confirmBtn.click();
+    }
+  });
+
   cancelBtn.addEventListener("click", close);
   overlay.addEventListener("click", (ev) => {
     if (ev.target === overlay) close();

@@ -152,7 +152,6 @@ export const sistemasView = {
           <section class="card card-interactive span-3" aria-label="Resumo de CPU">
             <div class="card-head">
               <span class="section-label">Processador</span>
-              <span class="card-sub mono" id="sysLoadSub">Load ${MISSING}</span>
             </div>
             <div class="kpi-card-body">
               <div class="metric-hero">
@@ -161,13 +160,13 @@ export const sistemasView = {
               </div>
               <div id="sysCpuGauge"></div>
             </div>
+            <div class="kpi-meta-line mono truncate" id="sysLoadSub">Load ${MISSING}</div>
             <div class="sparkline-slot" id="sysCpuSpark"></div>
           </section>
 
           <section class="card card-interactive span-3" aria-label="Resumo de Memória RAM">
             <div class="card-head">
               <span class="section-label">Memória RAM</span>
-              <span class="card-sub mono" id="sysRamSub">${MISSING}</span>
             </div>
             <div class="kpi-card-body">
               <div class="metric-hero">
@@ -176,13 +175,14 @@ export const sistemasView = {
               </div>
               <div id="sysRamGauge"></div>
             </div>
+            <div class="kpi-meta-line mono truncate" id="sysRamSub">${MISSING}</div>
             <div class="sparkline-slot" id="sysRamSpark"></div>
           </section>
 
           <section class="card card-interactive span-3" aria-label="Resumo Térmico">
             <div class="card-head">
               <span class="section-label">Temperatura</span>
-              <span id="sysTempBadge" class="badge badge-neutral"><span class="dot"></span><span>${MISSING}</span></span>
+              <span id="sysTempDot" class="dot" title="Estado térmico"></span>
             </div>
             <div class="kpi-card-body">
               <div class="metric-hero">
@@ -191,21 +191,22 @@ export const sistemasView = {
               </div>
               <div id="sysTempGauge"></div>
             </div>
+            <div class="kpi-meta-line truncate" id="sysTempSub">${MISSING}</div>
             <div class="sparkline-slot" id="sysTempSpark"></div>
           </section>
 
           <section class="card card-interactive span-3" aria-label="Resumo de Energia">
             <div class="card-head">
               <span class="section-label">Energia</span>
-              <span class="card-sub mono" id="sysPowerCost">${MISSING}</span>
             </div>
             <div class="kpi-card-body">
               <div class="metric-hero">
                 <span class="metric-value metric-value-lg" id="sysPowerVal">${MISSING}</span>
                 <span class="metric-unit">W</span>
               </div>
-              <span class="card-sub" id="sysPowerSource">RAPL</span>
+              <div id="sysPowerGauge"></div>
             </div>
+            <div class="kpi-meta-line mono truncate" id="sysPowerSource">RAPL</div>
             <div class="sparkline-slot" id="sysPowerSpark"></div>
           </section>
         </div>
@@ -434,29 +435,27 @@ export const sistemasView = {
     }
 
     // KPI 3: Temperature
-    const mainTemp = Array.isArray(d.thermals) && d.thermals.length ? d.thermals[0].temp_c : null;
+    const firstThermal = Array.isArray(d.thermals) && d.thermals.length ? d.thermals[0] : null;
+    const mainTemp = firstThermal ? firstThermal.temp_c : null;
     updateNumericText(container.querySelector("#sysTempVal"), fmtNum(mainTemp, 1) ?? MISSING);
     const sev = tempSeverity(mainTemp);
-    const tempBadge = container.querySelector("#sysTempBadge");
-    if (tempBadge) {
-      const bCls =
-        sev.tone === "ok"
-          ? "badge-ok"
-          : sev.tone === "warn"
-          ? "badge-warn"
-          : sev.tone === "danger"
-          ? "badge-danger"
-          : "badge-neutral";
+    const tempDot = container.querySelector("#sysTempDot");
+    if (tempDot) {
       const dCls =
         sev.tone === "ok"
-          ? "dot-ok"
+          ? "dot dot-ok"
           : sev.tone === "warn"
-          ? "dot-warn"
+          ? "dot dot-warn"
           : sev.tone === "danger"
-          ? "dot-danger"
-          : "";
-      tempBadge.className = `badge ${bCls}`;
-      tempBadge.innerHTML = `<span class="dot ${dCls}"></span><span>${sev.label}</span>`;
+          ? "dot dot-danger"
+          : "dot";
+      tempDot.className = dCls;
+    }
+    const tempSub = container.querySelector("#sysTempSub");
+    if (tempSub) {
+      tempSub.textContent = firstThermal
+        ? `${sev.label} (${firstThermal.name})`
+        : `Zona térmica: ${sev.label}`;
     }
     const tempGauge = container.querySelector("#sysTempGauge");
     if (tempGauge) {
@@ -480,17 +479,24 @@ export const sistemasView = {
     const pw = d.power || {};
     const wattsShown = isValidNum(pw.est_total_watts) ? pw.est_total_watts : pw.cpu_watts;
     updateNumericText(container.querySelector("#sysPowerVal"), fmtNum(wattsShown, 1) ?? MISSING);
-    const pwCost = container.querySelector("#sysPowerCost");
-    if (pwCost) {
-      pwCost.textContent = isValidNum(pw.est_month_brl)
-        ? `R$ ${pw.est_month_brl.toFixed(2)}/mês`
-        : MISSING;
-    }
     const pwSource = container.querySelector("#sysPowerSource");
     if (pwSource) {
-      pwSource.textContent = isValidNum(pw.cpu_watts)
-        ? `CPU ${pw.cpu_watts.toFixed(2)} W`
-        : "Sensor ausente";
+      if (isValidNum(pw.cpu_watts) && isValidNum(pw.est_month_brl)) {
+        pwSource.textContent = `CPU ${pw.cpu_watts.toFixed(1)}W - R$ ${pw.est_month_brl.toFixed(2)}/mês`;
+      } else if (isValidNum(pw.cpu_watts)) {
+        pwSource.textContent = `Pacote CPU ${pw.cpu_watts.toFixed(2)} W`;
+      } else {
+        pwSource.textContent = "Sensor RAPL ausente";
+      }
+    }
+    const pwGauge = container.querySelector("#sysPowerGauge");
+    if (pwGauge) {
+      const pct = isValidNum(wattsShown) ? Math.min(100, (wattsShown / 35) * 100) : null;
+      pwGauge.innerHTML = renderGaugeSvg({
+        percent: pct,
+        centerText: isValidNum(wattsShown) ? `${Math.round(wattsShown)}W` : MISSING,
+        tone: "ok",
+      });
     }
     const pwSparkEl = container.querySelector("#sysPowerSpark");
     if (pwSparkEl) {
@@ -555,23 +561,25 @@ export const sistemasView = {
                         data-proj-action="start"
                         data-proj-id="${escapeHtml(p.id)}"
                         data-proj-name="${escapeHtml(p.name)}"
+                        ${p.status === "running" ? "disabled" : ""}
                       >
                         ${iconSvg("play", 15)}
                         <span>Iniciar</span>
                       </button>
                       <button
                         type="button"
-                        class="btn btn-danger"
+                        class="btn ${p.status === "stopped" ? "btn-secondary" : "btn-danger"}"
                         data-proj-action="stop"
                         data-proj-id="${escapeHtml(p.id)}"
                         data-proj-name="${escapeHtml(p.name)}"
+                        ${p.status === "stopped" ? "disabled" : ""}
                       >
                         ${iconSvg("square", 15)}
                         <span>Parar</span>
                       </button>
                       <a
                         href="#/logs?project=${encodeURIComponent(p.id)}"
-                        class="btn btn-ghost"
+                        class="btn btn-secondary"
                         aria-label="Ver logs de ${escapeHtml(p.name)}"
                       >
                         ${iconSvg("terminal", 15)}
@@ -649,6 +657,9 @@ export const sistemasView = {
             ${iconSvg("box", 26)}
             <div class="empty-title">Nenhum container ativo</div>
             <div class="empty-desc">O daemon Docker não reportou containers em execução ou instalados neste host.</div>
+            <button type="button" class="btn btn-secondary" data-sys-retry="1">
+              ${iconSvg("refresh", 16)}<span>Tentar novamente</span>
+            </button>
           </div>
         `;
       } else {
@@ -657,9 +668,8 @@ export const sistemasView = {
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Container</th>
-                  <th>Imagem</th>
-                  <th>Estado</th>
+                  <th>Container / Imagem</th>
+                  <th style="text-align:right">Estado</th>
                 </tr>
               </thead>
               <tbody>
@@ -670,10 +680,12 @@ export const sistemasView = {
                     const dot = running ? "dot-ok" : "";
                     const lbl = running ? "Rodando" : "Parado";
                     return `
-                      <tr>
-                        <td class="mono" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</td>
-                        <td class="mono" style="color:var(--text-muted)" title="${escapeHtml(c.image)}">${escapeHtml(c.image)}</td>
-                        <td>
+                      <tr style="height:52px">
+                        <td title="${escapeHtml(c.name)} (${escapeHtml(c.image)})">
+                          <div class="mono truncate" style="font-weight:500">${escapeHtml(c.name)}</div>
+                          <div class="mono truncate" style="font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(c.image)}</div>
+                        </td>
+                        <td style="text-align:right;width:110px">
                           <span class="badge ${cls}" title="${escapeHtml(c.status)}">
                             <span class="dot ${dot}"></span>
                             <span>${lbl}</span>

@@ -49,20 +49,11 @@ function initSidebarCollapse() {
   });
 }
 
-function renderTopbarSlot(state) {
+function renderTopbarSlot(_state) {
   const slot = document.getElementById("topbarSlot");
-  if (!slot) return;
-  if (state.route !== "hardware") {
+  if (slot && slot.innerHTML !== "") {
     slot.innerHTML = "";
-    return;
   }
-  const h = state.historyHours || 1;
-  slot.innerHTML = `
-    <div class="segmented" role="group" aria-label="Janela de histórico">
-      <button type="button" class="seg-btn ${h === 1 ? "active" : ""}" data-top-hours="1">1h</button>
-      <button type="button" class="seg-btn ${h === 24 ? "active" : ""}" data-top-hours="24">24h</button>
-    </div>
-  `;
 }
 
 function updateShellChrome(state) {

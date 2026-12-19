@@ -20,12 +20,22 @@ def read_memory() -> dict:
         mem_total = info.get("MemTotal", 0)
         mem_avail = info.get("MemAvailable", 0)
         mem_used = max(0, mem_total - mem_avail)
+        raw_cache = (
+            info.get("Buffers", 0)
+            + info.get("Cached", 0)
+            + info.get("SReclaimable", 0)
+        )
+        avail_room = max(0, mem_total - mem_used)
+        mem_cached = min(avail_room, raw_cache)
+        mem_free = max(0, avail_room - mem_cached)
         swap_total = info.get("SwapTotal", 0)
         swap_free = info.get("SwapFree", 0)
         swap_used = max(0, swap_total - swap_free)
         return {
             "ram_total": mem_total,
             "ram_used": mem_used,
+            "ram_cached": mem_cached,
+            "ram_free": mem_free,
             "ram_percent": round((mem_used / mem_total) * 100, 1) if mem_total else 0,
             "swap_total": swap_total,
             "swap_used": swap_used,
@@ -35,6 +45,8 @@ def read_memory() -> dict:
         return {
             "ram_total": None,
             "ram_used": None,
+            "ram_cached": None,
+            "ram_free": None,
             "ram_percent": None,
             "swap_total": None,
             "swap_used": None,

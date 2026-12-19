@@ -72,6 +72,7 @@ def handle_get_stats(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[in
         "uptime_sec": safe_call(read_uptime, None),
         "load_avg": safe_call(read_load_avg, []),
         "cpu_percent": rates["cpu_percent"],
+        "cpu_cores": rates.get("cpu_cores", []),
         "cpu_freqs": safe_call(read_cpu_freqs, []),
         "power": power,
         "memory": safe_call(
@@ -79,6 +80,8 @@ def handle_get_stats(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[in
             {
                 "ram_total": None,
                 "ram_used": None,
+                "ram_cached": None,
+                "ram_free": None,
                 "ram_percent": None,
                 "swap_total": None,
                 "swap_used": None,

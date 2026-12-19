@@ -95,11 +95,17 @@ export function tempSeverity(tempC) {
 
 export function updateNumericText(el, nextText) {
   if (!el) return;
+  const isMissing = nextText === MISSING;
+  el.classList.toggle("is-missing", isMissing);
+  const unitEl = el.parentElement ? el.parentElement.querySelector(".metric-unit") : null;
+  if (unitEl) {
+    unitEl.classList.toggle("is-missing", isMissing);
+  }
   const prev = el.dataset.prevVal;
   if (prev === nextText) return;
   el.textContent = nextText;
   el.dataset.prevVal = nextText;
-  if (prev !== undefined && nextText !== MISSING) {
+  if (prev !== undefined && !isMissing) {
     el.classList.add("changed");
     window.setTimeout(() => el.classList.remove("changed"), 240);
   }

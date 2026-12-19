@@ -43,6 +43,7 @@ Retorna o estado atual consolidado do servidor. Caso um sensor ou utilitario do 
   "uptime_sec": "integer | null",
   "load_avg": ["number", "number", "number"],
   "cpu_percent": "number | null",
+  "cpu_cores": ["number (aditivo v2: uso percentual por nucleo)"],
   "cpu_freqs": ["number"],
   "power": {
     "cpu_watts": "number | null",
@@ -58,6 +59,8 @@ Retorna o estado atual consolidado do servidor. Caso um sensor ou utilitario do 
   "memory": {
     "ram_total": "integer | null",
     "ram_used": "integer | null",
+    "ram_cached": "integer | null (aditivo v2: Buffers + Cached + SReclaimable)",
+    "ram_free": "integer | null (aditivo v2: parcela livre restante)",
     "ram_percent": "number | null",
     "swap_total": "integer | null",
     "swap_used": "integer | null",

@@ -251,7 +251,7 @@ body.sidebar-collapsed .app-shell {
 }
 
 .topbar-sep {
-  color: var(--border-strong);
+  color: var(--text-faint);
   font-size: var(--fs-13);
 }
 
@@ -399,6 +399,10 @@ body.sidebar-collapsed .app-shell {
 
   .page-header {
     margin-bottom: var(--sp-4);
+  }
+
+  .page-actions {
+    width: 100%;
   }
 
   .bento-grid {

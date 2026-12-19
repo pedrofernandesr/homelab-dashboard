@@ -4,6 +4,7 @@ from typing import Any, Callable
 import time
 
 from backend.collectors.cpu import (
+    compute_cpu_cores_percent,
     compute_cpu_percent,
     read_cpu_freqs,
     read_hostname,
@@ -70,6 +71,7 @@ def read_live_rates() -> dict:
 
     return {
         "cpu_percent": safe_call(lambda: compute_cpu_percent(cpu1, cpu2), None),
+        "cpu_cores": safe_call(lambda: compute_cpu_cores_percent(cpu1, cpu2), []),
         "rapl": safe_call(
             lambda: compute_rapl_watts(e1, e2, dt),
             {k: None for k in RAPL_DOMAINS},

@@ -163,8 +163,10 @@ def read_project_logs(pid: str) -> tuple[bool, str]:
     if not validate_project_id(pid):
         return False, "Identificador de projeto inválido"
     meta, proj_dir = _resolve_project(pid)
-    if not meta or proj_dir is None:
+    if meta is None:
         return False, "Projeto não encontrado"
+    if proj_dir is None:
+        return True, "(diretório do projeto indisponível neste ambiente)"
     try:
         res = subprocess.run(
             ["docker", "compose", "logs", "--tail", "80", "--no-color"],
@@ -177,5 +179,7 @@ def read_project_logs(pid: str) -> tuple[bool, str]:
         )
         output = (res.stdout or "") + (res.stderr or "")
         return True, output.strip() or "(sem logs disponíveis)"
+    except FileNotFoundError:
+        return True, "(cliente Docker indisponível neste ambiente)"
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)

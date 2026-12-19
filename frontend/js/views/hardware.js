@@ -296,11 +296,11 @@ export const hardwareView = {
               const titleText = `Núcleo ${idx}: ${isValidNum(p) ? `${p.toFixed(1)}%` : ""}${isValidNum(f) ? ` ${f.toFixed(2)} GHz` : ""}`.trim();
               return `
                 <div class="core-col" title="${escapeHtml(titleText)}">
-                  <span class="core-id">${isValidNum(p) ? `${Math.round(p)}%` : `C${idx}`}</span>
+                  <span class="core-id">C${idx}${isValidNum(p) ? ` ${Math.round(p)}%` : ""}</span>
                   <div class="core-track">
                     <div class="core-fill" style="height:${barPct.toFixed(1)}%;background:${tone}"></div>
                   </div>
-                  <span class="core-freq">${isValidNum(f) ? `${f.toFixed(2)}G` : `C${idx}`}</span>
+                  <span class="core-freq">${isValidNum(f) ? `${f.toFixed(2)}G` : MISSING}</span>
                 </div>
               `;
             }).join("")}
@@ -529,6 +529,9 @@ export const hardwareView = {
             ${iconSvg("hard-drive", 26)}
             <div class="empty-title">Nenhuma partição listada</div>
             <div class="empty-desc">O comando lsblk não está disponível neste ambiente.</div>
+            <button type="button" class="btn btn-secondary" data-hw-retry="1">
+              ${iconSvg("refresh", 16)}<span>Tentar novamente</span>
+            </button>
           </div>
         `;
       } else {
@@ -552,7 +555,7 @@ export const hardwareView = {
                     <div style="flex:1;min-width:0">
                       <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px">
                         <span class="card-title truncate" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-                        <span class="mono" style="font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(dk.fstype || "raw")} ${mounted ? `/ ${escapeHtml(dk.mountpoint)}` : "/ não montado"}</span>
+                        <span class="mono" style="font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(dk.fstype || "raw")} - ${mounted ? escapeHtml(dk.mountpoint) : "não montado"}</span>
                       </div>
                       ${
                         pct != null
@@ -585,6 +588,9 @@ export const hardwareView = {
           <div class="empty-state" style="min-height:112px">
             ${iconSvg("thermometer", 24)}
             <div class="empty-desc">Sensores /sys/class/thermal indisponíveis neste ambiente.</div>
+            <button type="button" class="btn btn-secondary" data-hw-retry="1">
+              ${iconSvg("refresh", 16)}<span>Tentar novamente</span>
+            </button>
           </div>
         `;
       } else {
@@ -648,6 +654,9 @@ export const hardwareView = {
             ${iconSvg("wifi-off", 24)}
             <div class="empty-title">Telemetria Wi-Fi indisponível</div>
             <div class="empty-desc">Interface wlp3s0 não reportada em /proc/net/wireless.</div>
+            <button type="button" class="btn btn-secondary" data-hw-retry="1">
+              ${iconSvg("refresh", 16)}<span>Tentar novamente</span>
+            </button>
           </div>
         `;
       } else {
@@ -669,7 +678,8 @@ export const hardwareView = {
               <div class="kv-row"><span class="kv-key">Download (RX)</span><span class="kv-val">${fmtRate(nio.rx_bps)}</span></div>
               <div class="kv-row"><span class="kv-key">Upload (TX)</span><span class="kv-val">${fmtRate(nio.tx_bps)}</span></div>
             </div>
-            <div class="sparkline-slot" style="margin-top:12px">
+            <div class="card-sub" style="margin-top:12px;margin-bottom:4px">Tendência de Download RX</div>
+            <div class="sparkline-slot">
               ${renderSparklineSvg(state.spark.netRx, { color: "#3DD6C6", minFloor: 0 })}
             </div>
           </div>
