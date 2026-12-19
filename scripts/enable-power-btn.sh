@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
+
 cat << 'EOF' > /etc/sudoers.d/pedro-power
 pedro ALL=(root) NOPASSWD: /sbin/reboot, /sbin/poweroff
 EOF

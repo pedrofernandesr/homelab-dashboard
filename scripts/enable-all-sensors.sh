@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 echo ">>> Liberando leitura de todos os sensores Intel RAPL..."
 cat << 'EOF' > /etc/tmpfiles.d/rapl-read.conf

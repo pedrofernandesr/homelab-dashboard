@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
+
 groupadd -r autologin 2>/dev/null || true
 usermod -aG autologin pedro
 mkdir -p /etc/lightdm/lightdm.conf.d

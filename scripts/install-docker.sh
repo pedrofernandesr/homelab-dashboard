@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 echo ">>> Instalando Docker e Docker Compose v2..."
 apt-get update

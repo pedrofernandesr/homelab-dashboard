@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 echo ">>> Instalando Samba e ntfs-3g..."
 apt-get update -qq
@@ -8,7 +8,7 @@ apt-get install -y samba ntfs-3g
 echo ">>> Configurando montagem automatica de /dev/sda2 em /mnt/backup..."
 mkdir -p /mnt/backup
 umount /dev/sda2 2>/dev/null || true
-UUID=$(blkid -s UUID -o value /dev/sda2)
+UUID="$(blkid -s UUID -o value /dev/sda2 || true)"
 if [ -n "$UUID" ] && ! grep -q "$UUID" /etc/fstab; then
   echo "UUID=$UUID /mnt/backup ntfs-3g defaults,nofail,uid=pedro,gid=pedro,umask=022 0 0" >> /etc/fstab
 fi

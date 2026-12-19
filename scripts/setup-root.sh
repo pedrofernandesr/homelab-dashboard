@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
-echo ">>> Criando servico systemd do Home Lab Dashboard..."
-cat << 'EOF' > /etc/systemd/system/homelab-dashboard.service
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+echo ">>> Criando servico systemd do Home Lab Dashboard em ${REPO_DIR}..."
+cat << EOF > /etc/systemd/system/homelab-dashboard.service
 [Unit]
 Description=Home Lab Dashboard (pedro-linux)
 After=network-online.target
@@ -11,8 +14,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=pedro
-WorkingDirectory=/home/pedro/homelab-dashboard
-ExecStart=/usr/bin/python3 /home/pedro/homelab-dashboard/server.py
+WorkingDirectory=${REPO_DIR}
+ExecStart=/usr/bin/python3 ${REPO_DIR}/server.py
 Restart=always
 RestartSec=3
 
@@ -21,7 +24,7 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-pkill -f "/home/pedro/homelab-dashboard/server.py" || true
+pkill -f "${REPO_DIR}/server.py" || true
 systemctl enable --now homelab-dashboard.service
 
 echo ">>> Instalando Tailscale..."

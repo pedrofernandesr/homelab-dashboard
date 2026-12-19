@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
+
 cat << 'EOF' > /etc/tmpfiles.d/rapl-read.conf
 z /sys/class/powercap/intel-rapl:0/energy_uj 0444 root root -
 EOF
