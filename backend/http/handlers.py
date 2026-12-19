@@ -1,0 +1,212 @@
+"""HTTP API route handlers preserving the exact JSON contract."""
+
+from urllib.parse import parse_qs
+import json
+import subprocess
+
+from backend.collectors import (
+    build_power_summary,
+    read_cpu_freqs,
+    read_disks,
+    read_hostname,
+    read_kernel,
+    read_live_rates,
+    read_load_avg,
+    read_memory,
+    read_network,
+    read_services,
+    read_smart_health,
+    read_thermals,
+    read_top_processes,
+    read_uptime,
+    read_wifi_signal,
+    safe_call,
+)
+from backend.config import load_telegram_cfg, save_telegram_cfg
+from backend.db import read_history, read_screen_events
+from backend.projects import (
+    control_project,
+    read_docker_containers,
+    read_project_logs,
+    read_projects,
+)
+from backend.screen import (
+    control_screen,
+    read_backlight,
+    read_screen_state,
+    set_backlight,
+)
+from backend.telegram_bot import send_telegram_msg
+
+MAX_JSON_BODY_BYTES = 16384
+
+
+class RequestContext:
+    """Normalized request data passed into route handlers."""
+
+    def __init__(self, path: str, query: str, body_bytes: bytes):
+        self.path = path
+        self.query = query
+        self.body_bytes = body_bytes
+
+
+def handle_get_stats(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """GET /api/stats - full system, sensor, service, and project snapshot."""
+    rates = read_live_rates()
+    screen = safe_call(read_screen_state, "unknown")
+    power = safe_call(
+        lambda: build_power_summary(rates["rapl"], screen),
+        {
+            "cpu_watts": None,
+            "rapl": {"package": None, "core": None, "uncore": None, "dram": None},
+            "est_total_watts": None,
+            "est_month_brl": None,
+        },
+    )
+    net_info = safe_call(read_network, {"local_ips": [], "tailscale_ip": None})
+    tg_cfg = safe_call(load_telegram_cfg, {"bot_token": "", "chat_id": "", "enabled": False})
+
+    payload = {
+        "hostname": safe_call(read_hostname, "homelab"),
+        "kernel": safe_call(read_kernel, None),
+        "uptime_sec": safe_call(read_uptime, None),
+        "load_avg": safe_call(read_load_avg, []),
+        "cpu_percent": rates["cpu_percent"],
+        "cpu_freqs": safe_call(read_cpu_freqs, []),
+        "power": power,
+        "memory": safe_call(
+            read_memory,
+            {
+                "ram_total": None,
+                "ram_used": None,
+                "ram_percent": None,
+                "swap_total": None,
+                "swap_used": None,
+                "swap_percent": None,
+            },
+        ),
+        "thermals": safe_call(read_thermals, []),
+        "disks": safe_call(read_disks, []),
+        "disk_io": rates["disk_io"],
+        "smart": safe_call(read_smart_health, None),
+        "services": safe_call(read_services, []),
+        "network": {
+            **net_info,
+            "wifi": safe_call(read_wifi_signal, None),
+            "io": rates["net_io"],
+        },
+        "processes": safe_call(read_top_processes, []),
+        "containers": safe_call(read_docker_containers, []),
+        "projects": safe_call(read_projects, []),
+        "screen": screen,
+        "screen_events": safe_call(lambda: read_screen_events(15), []),
+        "backlight": safe_call(read_backlight, {"percent": None, "raw": None, "max": None}),
+        "telegram": {
+            "configured": bool(tg_cfg.get("bot_token") and tg_cfg.get("chat_id")),
+            "enabled": bool(tg_cfg.get("enabled")),
+            "chat_id": tg_cfg.get("chat_id", ""),
+        },
+    }
+    return 200, payload
+
+
+def handle_get_history(ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """GET /api/history?hours=1|24 - historical SQLite series."""
+    qs = parse_qs(ctx.query)
+    raw_hours = qs.get("hours", ["1"])[0]
+    try:
+        hours = int(raw_hours)
+    except ValueError:
+        return 400, {"ok": False, "message": "Parâmetro hours inválido"}
+    if hours < 1 or hours > 24:
+        hours = max(1, min(24, hours))
+    return 200, {"hours": hours, "points": read_history(hours)}
+
+
+def handle_get_project_logs(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+    """GET /api/projects/<id>/logs - recent Docker Compose logs."""
+    pid = params[0]
+    ok, logs = read_project_logs(pid)
+    return (200 if ok else 400), {"ok": ok, "logs": logs}
+
+
+def handle_post_project_action(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/projects/<id>/start|stop - start or stop Docker Compose stack."""
+    pid, action = params[0], params[1]
+    ok, msg = control_project(pid, action)
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_post_screen(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/screen/on|off - turn physical screen on or off."""
+    action = params[0]
+    ok, msg = control_screen(action)
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_post_backlight(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/backlight/<pct> - adjust display brightness (0..100)."""
+    raw_pct = params[0]
+    try:
+        pct = int(raw_pct)
+    except ValueError:
+        return 400, {"ok": False, "message": "Valor inválido"}
+    if pct < 0 or pct > 100:
+        return 400, {"ok": False, "message": "Valor fora do intervalo (0 a 100)"}
+    ok, msg = set_backlight(pct)
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_post_alerts_config(ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/alerts/config - update Telegram bot configuration."""
+    raw = ctx.body_bytes or b"{}"
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return 400, {"ok": False, "message": "JSON inválido"}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return 400, {"ok": False, "message": "JSON inválido"}
+
+    cur = load_telegram_cfg()
+    bot_secret = str(data.get("bot_token") or cur.get("bot_token", ""))
+    chat_id = str(data.get("chat_id") or cur.get("chat_id", ""))
+    enabled = bool(data.get("enabled", True))
+    try:
+        save_telegram_cfg(bot_secret, chat_id, enabled)
+    except OSError as exc:
+        return 400, {"ok": False, "message": str(exc)}
+    return 200, {"ok": True, "message": "Configuração salva"}
+
+
+def handle_post_alerts_test(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/alerts/test - send test alert to configured Telegram chat."""
+    host = read_hostname()
+    ok, msg = send_telegram_msg(f"[OK] Teste de alerta do {host} funcionando!")
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_post_power(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/power/reboot|shutdown - trigger system reboot or poweroff via sudo."""
+    action = params[0]
+    target_cmd = "/sbin/reboot" if action == "reboot" else "/sbin/poweroff"
+    cfg = load_telegram_cfg()
+    if cfg.get("enabled") and cfg.get("bot_token") and cfg.get("chat_id"):
+        verb = "Reiniciando" if action == "reboot" else "Desligando"
+        send_telegram_msg(f"[ENERGIA] {verb} {read_hostname()} pelo painel...")
+    try:
+        res = subprocess.run(
+            ["sudo", "-n", target_cmd],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if res.returncode != 0:
+            return 400, {
+                "ok": False,
+                "message": "Sem permissão sudo para energia (rode scripts/enable-power-btn.sh)",
+            }
+        return 200, {"ok": True, "message": "Comando enviado"}
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 400, {"ok": False, "message": str(exc)}
