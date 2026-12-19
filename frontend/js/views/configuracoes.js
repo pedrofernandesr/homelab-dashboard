@@ -1,0 +1,432 @@
+/* Route #/configuracoes: Screen DPMS, Backlight Slider, Telegram Alerts Switch & Config, Destructive Power Controls */
+
+import { api } from "../api.js";
+import { refreshActiveView } from "../store.js";
+import { withButtonLoading } from "../ui/button-loading.js";
+import { MISSING, escapeHtml, fmtDateTimeShort, isValidNum } from "../ui/format.js";
+import { iconSvg } from "../ui/icons.js";
+import { openDestructiveModal } from "../ui/modal.js";
+import { showToast } from "../ui/toast.js";
+
+const SOURCE_LABELS = {
+  manual_panel: "Manual (Painel)",
+  manual_telegram: "Manual (Telegram)",
+  auto: "Automático (DPMS)",
+};
+
+export const configuracoesView = {
+  _sliderDragging: false,
+  _formSeeded: false,
+
+  mount(container) {
+    this._sliderDragging = false;
+    this._formSeeded = false;
+
+    container.innerHTML = `
+      <div class="page-header">
+        <div class="page-heading">
+          <h1 class="page-title">Configurações e Controle</h1>
+          <p class="page-subtitle">Controle físico de tela e brilho, notificações automáticas via Telegram e ações críticas de energia.</p>
+        </div>
+      </div>
+
+      <div class="bento-grid stagger-grid">
+        <!-- Display & Backlight -->
+        <section class="card span-6" aria-label="Tela e Brilho">
+          <div class="card-head">
+            <div>
+              <div class="section-label">Hardware Local</div>
+              <h2 class="card-title">Display Físico e Backlight</h2>
+            </div>
+            <span class="badge badge-neutral" id="cfgScreenBadge">
+              <span class="dot"></span>
+              <span>${MISSING}</span>
+            </span>
+          </div>
+
+          <div style="display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap">
+            <button type="button" class="btn btn-secondary" id="cfgScreenOnBtn" style="flex:1">
+              ${iconSvg("monitor", 16)}
+              <span>Acender Tela</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="cfgScreenOffBtn" style="flex:1">
+              ${iconSvg("monitor-off", 16)}
+              <span>Apagar Tela</span>
+            </button>
+          </div>
+
+          <div class="slider-wrap" style="margin-bottom:24px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <label for="cfgBrightSlider" class="field-label" style="display:inline-flex;align-items:center;gap:8px">
+                ${iconSvg("sun", 16)}
+                <span>Brilho do Painel Intel</span>
+              </label>
+              <span class="mono" id="cfgBrightVal" style="font-weight:600">${MISSING}</span>
+            </div>
+            <input
+              id="cfgBrightSlider"
+              type="range"
+              class="range-slider"
+              min="0"
+              max="100"
+              value="70"
+              style="--pct:70%"
+            />
+            <span class="field-hint" id="cfgBrightHint">Ajuste em tempo real entre 0% e 100%.</span>
+          </div>
+
+          <div class="section-label" style="margin-bottom:8px">Eventos Recentes da Tela</div>
+          <div id="cfgScreenEventsSlot"></div>
+        </section>
+
+        <!-- Telegram Alerts -->
+        <section class="card span-6" aria-label="Alertas Telegram">
+          <div class="card-head">
+            <div>
+              <div class="section-label">Monitoramento Remoto</div>
+              <h2 class="card-title">Bot e Alertas no Telegram</h2>
+            </div>
+            <span class="badge badge-neutral" id="cfgTgBadge">
+              <span class="dot"></span>
+              <span>Não configurado</span>
+            </span>
+          </div>
+
+          <form id="cfgTgForm" style="display:flex;flex-direction:column;gap:16px" autocomplete="off">
+            <div class="switch-row">
+              <div>
+                <div class="field-label">Alertas automáticos e comandos</div>
+                <div class="field-hint">Notifica boot, CPU acima de 75 °C, disco acima de 85% e queda de containers.</div>
+              </div>
+              <label class="switch" aria-label="Ativar alertas do Telegram">
+                <input type="checkbox" id="cfgTgEnabled" checked />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="cfgTgSecret">Credencial do Bot (@BotFather)</label>
+              <input
+                id="cfgTgSecret"
+                type="password"
+                class="input mono"
+                placeholder="Deixe em branco para manter a credencial salva"
+              />
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="cfgTgChatId">Chat ID Autorizado (@userinfobot)</label>
+              <input
+                id="cfgTgChatId"
+                type="text"
+                class="input mono"
+                placeholder="Ex.: 123456789"
+              />
+              <span class="field-hint">Apenas mensagens vindas deste Chat ID podem executar comandos no servidor.</span>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+              <button type="submit" class="btn btn-primary" id="cfgTgSaveBtn" style="flex:1">
+                <span>Salvar Configuração</span>
+              </button>
+              <button type="button" class="btn btn-secondary" id="cfgTgTestBtn">
+                ${iconSvg("send", 15)}
+                <span>Testar Alerta</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <!-- Critical Power Zone -->
+      <div class="bento-grid stagger-grid" style="margin-top:16px">
+        <section class="card span-12" style="border-color:rgba(248, 113, 113, 0.28)" aria-label="Energia do Servidor">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap">
+            <div style="max-width:680px">
+              <div class="section-label" style="color:var(--danger)">Zona Crítica</div>
+              <h2 class="card-title" style="font-size:var(--fs-16);margin-top:4px">Energia e Ciclo de Vida do Servidor</h2>
+              <p class="card-sub" style="margin-top:4px;font-size:var(--fs-13)">
+                Reiniciar encerra conexões ativas e recarrega o sistema operacional e o serviço systemd automaticamente.
+                Desligar corta a alimentação do Lenovo IdeaPad 320, exigindo acionamento físico do botão Power para religar.
+              </p>
+            </div>
+
+            <div style="display:flex;gap:12px;flex-wrap:wrap">
+              <button type="button" class="btn btn-danger" id="cfgRebootBtn">
+                ${iconSvg("rotate-ccw", 16)}
+                <span>Reiniciar Servidor</span>
+              </button>
+              <button type="button" class="btn btn-danger" id="cfgShutdownBtn">
+                ${iconSvg("power", 16)}
+                <span>Desligar Servidor</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+
+    this._bindEvents(container);
+  },
+
+  _bindEvents(container) {
+    const onBtn = container.querySelector("#cfgScreenOnBtn");
+    const offBtn = container.querySelector("#cfgScreenOffBtn");
+    const slider = container.querySelector("#cfgBrightSlider");
+    const brightVal = container.querySelector("#cfgBrightVal");
+    const tgForm = container.querySelector("#cfgTgForm");
+    const tgSaveBtn = container.querySelector("#cfgTgSaveBtn");
+    const tgTestBtn = container.querySelector("#cfgTgTestBtn");
+    const rebootBtn = container.querySelector("#cfgRebootBtn");
+    const shutdownBtn = container.querySelector("#cfgShutdownBtn");
+
+    onBtn.addEventListener("click", () => {
+      withButtonLoading(onBtn, "Acendendo...", async () => {
+        try {
+          await api.controlScreen("on");
+          showToast({ type: "ok", title: "Tela acesa", message: "Sinal DPMS ativado no display local." });
+        } catch (err) {
+          showToast({ type: "danger", title: "Não foi possível acender a tela", message: err.message });
+        } finally {
+          await refreshActiveView();
+        }
+      });
+    });
+
+    offBtn.addEventListener("click", () => {
+      withButtonLoading(offBtn, "Apagando...", async () => {
+        try {
+          await api.controlScreen("off");
+          showToast({ type: "ok", title: "Tela apagada", message: "Economia DPMS ativada no display local." });
+        } catch (err) {
+          showToast({ type: "danger", title: "Não foi possível apagar a tela", message: err.message });
+        } finally {
+          await refreshActiveView();
+        }
+      });
+    });
+
+    slider.addEventListener("pointerdown", () => {
+      this._sliderDragging = true;
+    });
+    slider.addEventListener("input", () => {
+      this._sliderDragging = true;
+      const val = Number(slider.value);
+      slider.style.setProperty("--pct", `${val}%`);
+      brightVal.textContent = `${val}%`;
+    });
+    slider.addEventListener("change", async () => {
+      const val = Number(slider.value);
+      this._sliderDragging = false;
+      try {
+        await api.setBacklight(val);
+        showToast({ type: "ok", title: "Brilho atualizado", message: `Backlight ajustado para ${val}%.` });
+      } catch (err) {
+        showToast({ type: "danger", title: "Falha ao ajustar brilho", message: err.message });
+      } finally {
+        await refreshActiveView();
+      }
+    });
+
+    tgForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const secretInput = container.querySelector("#cfgTgSecret");
+      const chatInput = container.querySelector("#cfgTgChatId");
+      const enabledInput = container.querySelector("#cfgTgEnabled");
+
+      withButtonLoading(tgSaveBtn, "Salvando...", async () => {
+        try {
+          await api.saveAlertsConfig({
+            bot_token: secretInput.value.trim(),
+            chat_id: chatInput.value.trim(),
+            enabled: enabledInput.checked,
+          });
+          secretInput.value = "";
+          showToast({
+            type: "ok",
+            title: "Configuração salva",
+            message: "Parâmetros do bot Telegram atualizados localmente.",
+          });
+        } catch (err) {
+          showToast({ type: "danger", title: "Erro ao salvar", message: err.message });
+        } finally {
+          await refreshActiveView();
+        }
+      });
+    });
+
+    tgTestBtn.addEventListener("click", () => {
+      withButtonLoading(tgTestBtn, "Enviando...", async () => {
+        try {
+          const res = await api.testAlert();
+          showToast({
+            type: "ok",
+            title: "Alerta de teste enviado",
+            message: res.message || "Verifique a mensagem recebida no Telegram.",
+          });
+        } catch (err) {
+          showToast({ type: "danger", title: "Falha no teste do Telegram", message: err.message });
+        }
+      });
+    });
+
+    rebootBtn.addEventListener("click", () => {
+      openDestructiveModal({
+        title: "Reiniciar servidor agora?",
+        description:
+          "Todos os containers Docker, túneis Tailscale e sessões SSH ficarão indisponíveis por cerca de 45 a 90 segundos até a conclusão do boot.",
+        confirmWord: "REINICIAR",
+        confirmLabel: "Confirmar Reinicialização",
+        onConfirm: async () => {
+          try {
+            await api.controlPower("reboot");
+            showToast({
+              type: "warn",
+              title: "Reinicialização solicitada",
+              message: "O servidor está reiniciando. O painel reconectará automaticamente.",
+            });
+          } catch (err) {
+            showToast({ type: "danger", title: "Falha ao reiniciar", message: err.message });
+            throw err;
+          }
+        },
+      });
+    });
+
+    shutdownBtn.addEventListener("click", () => {
+      openDestructiveModal({
+        title: "Desligar servidor permanentemente?",
+        description:
+          "O sistema operacional encerrará todos os serviços e desligará o hardware. Não será possível religá-lo remotamente pela rede.",
+        confirmWord: "DESLIGAR",
+        confirmLabel: "Confirmar Desligamento",
+        onConfirm: async () => {
+          try {
+            await api.controlPower("shutdown");
+            showToast({
+              type: "danger",
+              title: "Desligamento em andamento",
+              message: "Comando poweroff aceito pelo servidor.",
+            });
+          } catch (err) {
+            showToast({ type: "danger", title: "Falha ao desligar", message: err.message });
+            throw err;
+          }
+        },
+      });
+    });
+  },
+
+  update(container, state) {
+    const d = state.stats;
+    if (!d) return;
+
+    // Screen state badge
+    const scrBadge = container.querySelector("#cfgScreenBadge");
+    if (scrBadge) {
+      if (d.screen === "on") {
+        scrBadge.className = "badge badge-ok";
+        scrBadge.innerHTML = `<span class="dot dot-ok"></span><span>Tela Acesa</span>`;
+      } else if (d.screen === "off") {
+        scrBadge.className = "badge badge-warn";
+        scrBadge.innerHTML = `<span class="dot dot-warn"></span><span>Tela Apagada</span>`;
+      } else {
+        scrBadge.className = "badge badge-neutral";
+        scrBadge.innerHTML = `<span class="dot"></span><span>Estado Indisponível</span>`;
+      }
+    }
+
+    // Backlight slider
+    const bl = d.backlight || {};
+    const slider = container.querySelector("#cfgBrightSlider");
+    const brightVal = container.querySelector("#cfgBrightVal");
+    const brightHint = container.querySelector("#cfgBrightHint");
+    if (slider && brightVal && !this._sliderDragging) {
+      if (isValidNum(bl.percent)) {
+        slider.disabled = false;
+        slider.value = String(bl.percent);
+        slider.style.setProperty("--pct", `${bl.percent}%`);
+        brightVal.textContent = `${bl.percent}%`;
+        if (brightHint) {
+          brightHint.textContent = `Hardware: ${bl.raw} / ${bl.max} níveis.`;
+        }
+      } else {
+        brightVal.innerHTML = `<span class="val-missing">${MISSING}</span>`;
+        if (brightHint) {
+          brightHint.textContent = "Controlador /sys/class/backlight/intel_backlight indisponível neste ambiente.";
+        }
+      }
+    }
+
+    // Screen events list
+    const evSlot = container.querySelector("#cfgScreenEventsSlot");
+    if (evSlot) {
+      const events = Array.isArray(d.screen_events) ? d.screen_events : [];
+      if (events.length === 0) {
+        evSlot.innerHTML = `
+          <div class="empty-state" style="min-height:110px;padding:16px">
+            ${iconSvg("monitor", 22)}
+            <div class="empty-desc">Nenhuma transição de tela registrada no banco local ainda.</div>
+          </div>
+        `;
+      } else {
+        evSlot.innerHTML = `
+          <div class="table-scroll" style="max-height:210px">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Horário</th>
+                  <th>Origem</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${events
+                  .map((ev) => {
+                    const isOn = ev.state === "on";
+                    return `
+                      <tr>
+                        <td class="mono">${escapeHtml(fmtDateTimeShort(ev.ts))}</td>
+                        <td>${escapeHtml(SOURCE_LABELS[ev.source] || ev.source)}</td>
+                        <td>
+                          <span class="badge ${isOn ? "badge-ok" : "badge-warn"}">
+                            <span class="dot ${isOn ? "dot-ok" : "dot-warn"}"></span>
+                            <span>${isOn ? "Acesa" : "Apagada"}</span>
+                          </span>
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+    }
+
+    // Telegram status
+    const tg = d.telegram || {};
+    const tgBadge = container.querySelector("#cfgTgBadge");
+    if (tgBadge) {
+      if (tg.configured && tg.enabled) {
+        tgBadge.className = "badge badge-ok";
+        tgBadge.innerHTML = `<span class="dot dot-ok"></span><span>Ativo</span>`;
+      } else if (tg.configured && !tg.enabled) {
+        tgBadge.className = "badge badge-warn";
+        tgBadge.innerHTML = `<span class="dot dot-warn"></span><span>Pausado</span>`;
+      } else {
+        tgBadge.className = "badge badge-neutral";
+        tgBadge.innerHTML = `<span class="dot"></span><span>Não configurado</span>`;
+      }
+    }
+
+    if (!this._formSeeded) {
+      this._formSeeded = true;
+      const chatInput = container.querySelector("#cfgTgChatId");
+      const enabledInput = container.querySelector("#cfgTgEnabled");
+      if (chatInput && tg.chat_id) chatInput.value = tg.chat_id;
+      if (enabledInput && tg.configured) enabledInput.checked = Boolean(tg.enabled);
+    }
+  },
+};

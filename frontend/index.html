@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0A0D13" />
+  <meta name="color-scheme" content="dark" />
+  <title>Sistemas - Home Lab</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/layout.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+</head>
+<body>
+  <aside class="sidebar" id="sidebar" aria-label="Menu lateral">
+    <div class="sidebar-brand">
+      <div class="brand-identity">
+        <span class="dot dot-ok" id="sidebarHostDot" aria-hidden="true"></span>
+        <span class="brand-host truncate" id="sidebarHostname" title="Home Lab">Home Lab</span>
+      </div>
+      <button
+        type="button"
+        class="sidebar-toggle"
+        id="sidebarToggleBtn"
+        aria-label="Recolher ou expandir menu lateral"
+        title="Recolher menu"
+      ></button>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="Rotas principais">
+      <div class="nav-section-label">Painel</div>
+      <a href="#/sistemas" class="nav-link active" data-route="sistemas" title="Sistemas e Servicos">
+        <span class="nav-icon" data-icon="layers"></span>
+        <span class="nav-label truncate">Sistemas</span>
+      </a>
+      <a href="#/hardware" class="nav-link" data-route="hardware" title="Hardware e Sensores">
+        <span class="nav-icon" data-icon="cpu"></span>
+        <span class="nav-label truncate">Hardware</span>
+      </a>
+      <a href="#/logs" class="nav-link" data-route="logs" title="Logs de Projetos">
+        <span class="nav-icon" data-icon="terminal"></span>
+        <span class="nav-label truncate">Logs</span>
+      </a>
+      <a href="#/configuracoes" class="nav-link" data-route="configuracoes" title="Configuracoes">
+        <span class="nav-icon" data-icon="sliders"></span>
+        <span class="nav-label truncate">Configurações</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-footer" id="sidebarFooter">
+      <div class="footer-row">
+        <span class="footer-key">Uptime</span>
+        <span class="footer-val truncate" id="footerUptime">--</span>
+      </div>
+      <div class="footer-row">
+        <span class="footer-key">Tailscale</span>
+        <span class="footer-val truncate" id="footerTailscale" title="Tailscale IP">--</span>
+      </div>
+      <div class="footer-row">
+        <span class="footer-key">Versão</span>
+        <span class="footer-val">v2.0</span>
+      </div>
+      <div class="footer-collapsed-indicator" id="footerCollapsedInfo" title="Servidor Home Lab v2.0">
+        <span data-icon="server"></span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <div class="mobile-host-pill">
+            <span class="dot dot-ok" id="mobileHostDot" aria-hidden="true"></span>
+            <span class="truncate" id="mobileHostname">Home Lab</span>
+          </div>
+          <span class="topbar-title truncate" id="topbarRouteTitle">Sistemas</span>
+          <span class="topbar-sep" aria-hidden="true">/</span>
+          <span class="topbar-meta truncate" id="topbarSysMeta">Sincronizando telemetria...</span>
+        </div>
+
+        <div class="topbar-right">
+          <div id="topbarSlot"></div>
+          <div class="live-pill" id="livePill" role="status" aria-live="polite">
+            <span class="dot dot-live" id="liveDot" aria-hidden="true"></span>
+            <span class="live-pill-text" id="liveText">Conectando...</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-icon"
+            id="manualRefreshBtn"
+            aria-label="Atualizar dados agora"
+            title="Atualizar dados agora"
+          ></button>
+        </div>
+      </div>
+    </header>
+
+    <main id="view" class="main-wrap" tabindex="-1"></main>
+  </div>
+
+  <nav class="bottom-nav" aria-label="Navegação inferior">
+    <a href="#/sistemas" class="bottom-nav-link active" data-route="sistemas">
+      <span data-icon="layers"></span>
+      <span>Sistemas</span>
+    </a>
+    <a href="#/hardware" class="bottom-nav-link" data-route="hardware">
+      <span data-icon="cpu"></span>
+      <span>Hardware</span>
+    </a>
+    <a href="#/logs" class="bottom-nav-link" data-route="logs">
+      <span data-icon="terminal"></span>
+      <span>Logs</span>
+    </a>
+    <a href="#/configuracoes" class="bottom-nav-link" data-route="configuracoes">
+      <span data-icon="sliders"></span>
+      <span>Ajustes</span>
+    </a>
+  </nav>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+  <div id="modalRoot"></div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
