@@ -15,6 +15,8 @@ Nenhum valor sensivel real (`bot_token`, `chat_id`, IPs internos reais ou caminh
 | `GET` | `/api/projects/<id>/logs` | Ultimas linhas de log de um projeto Docker Compose gerenciado |
 | `POST` | `/api/projects/<id>/start` | Inicia um projeto Docker Compose (`docker compose up -d --no-build`) |
 | `POST` | `/api/projects/<id>/stop` | Para um projeto Docker Compose (`docker compose stop`) |
+| `POST` | `/api/monitors/cebraspe/start` | Ativa o servico `systemd --user cebraspe-monitor.service` |
+| `POST` | `/api/monitors/cebraspe/stop` | Desativa o servico `systemd --user cebraspe-monitor.service` |
 | `POST` | `/api/screen/on` | Liga o display via DPMS (`xset dpms force on`) e registra evento |
 | `POST` | `/api/screen/off` | Desliga o display via DPMS (`xset dpms force off`) e registra evento |
 | `POST` | `/api/backlight/<pct>` | Ajusta o brilho do backlight Intel entre `0` e `100` |
@@ -137,6 +139,17 @@ Retorna o estado atual consolidado do servidor. Caso um sensor ou utilitario do 
       "status": "string (running | partial | stopped)",
       "running": "integer",
       "total": "integer"
+    }
+  ],
+  "monitors": [
+    {
+      "id": "string (pm_ma_26 | cbm_ma_26)",
+      "name": "string",
+      "url": "string",
+      "items_count": "integer | null",
+      "active": "boolean",
+      "status": "string (active | inactive | unavailable)",
+      "service": "string"
     }
   ],
   "screen": "string (on | off | unknown)",
@@ -315,6 +328,24 @@ Envia alerta opcional no Telegram e executa `sudo -n /sbin/reboot` ou `sudo -n /
 
 - **Corpo:** vazio.
 - **Codigos HTTP:** `200 OK` ou `400 Bad Request` (sem permissao `sudo` ou falha de sistema).
+- **Estrutura JSON de resposta:**
+
+```json
+{
+  "ok": "boolean",
+  "message": "string"
+}
+```
+
+---
+
+### 10. `POST /api/monitors/cebraspe/start` e `POST /api/monitors/cebraspe/stop`
+
+Ativa ou desativa o servico `systemd --user cebraspe-monitor.service` (sem `shell=True`) e registra o evento em `system_events` com `kind = "monitor_action"`.
+
+- **Parametros:** nenhum.
+- **Corpo:** vazio.
+- **Codigos HTTP:** `200 OK` ou `400 Bad Request` (por exemplo, quando `systemctl` ou a sessao D-Bus do usuario nao estiverem disponiveis).
 - **Estrutura JSON de resposta:**
 
 ```json

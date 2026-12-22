@@ -8,6 +8,7 @@ from backend.collectors import (
     build_power_summary,
     read_cpu_freqs,
     read_disks,
+    read_ewelink_plug,
     read_hostname,
     read_kernel,
     read_live_rates,
@@ -22,8 +23,10 @@ from backend.collectors import (
     read_wifi_signal,
     safe_call,
 )
+from backend.collectors.ewelink import schedule_plug_off
 from backend.config import load_telegram_cfg, save_telegram_cfg
-from backend.db import read_history, read_screen_events
+from backend.db import insert_system_event, read_history, read_screen_events, read_system_events
+from backend.monitors import control_cebraspe_monitor, read_monitors
 from backend.projects import (
     control_project,
     read_docker_containers,
@@ -44,10 +47,11 @@ MAX_JSON_BODY_BYTES = 16384
 class RequestContext:
     """Normalized request data passed into route handlers."""
 
-    def __init__(self, path: str, query: str, body_bytes: bytes):
+    def __init__(self, path: str, query: str, body_bytes: bytes, client_ip: str = ""):
         self.path = path
         self.query = query
         self.body_bytes = body_bytes
+        self.client_ip = client_ip
 
 
 def handle_get_stats(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
@@ -101,9 +105,12 @@ def handle_get_stats(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[in
         "processes": safe_call(read_top_processes, []),
         "containers": safe_call(read_docker_containers, []),
         "projects": safe_call(read_projects, []),
+        "monitors": safe_call(read_monitors, []),
         "screen": screen,
         "screen_events": safe_call(lambda: read_screen_events(15), []),
+        "system_events": safe_call(lambda: read_system_events(30), []),
         "backlight": safe_call(read_backlight, {"percent": None, "raw": None, "max": None}),
+        "plug": safe_call(read_ewelink_plug, None),
         "telegram": {
             "configured": bool(tg_cfg.get("bot_token") and tg_cfg.get("chat_id")),
             "enabled": bool(tg_cfg.get("enabled")),
@@ -137,13 +144,34 @@ def handle_post_project_action(_ctx: RequestContext, params: tuple[str, ...]) ->
     """POST /api/projects/<id>/start|stop - start or stop Docker Compose stack."""
     pid, action = params[0], params[1]
     ok, msg = control_project(pid, action)
+    if ok:
+        insert_system_event("project_action", "info", pid, f"Ação {action} executada pelo painel")
     return (200 if ok else 400), {"ok": ok, "message": msg}
 
 
-def handle_post_screen(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+def handle_post_monitor_cebraspe(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/monitors/cebraspe/start|stop - control Cebraspe user systemd service."""
+    action = params[0]
+    ok, msg = control_cebraspe_monitor(action)
+    if ok:
+        verb = "ativado" if action == "start" else "desativado"
+        level = "ok" if action == "start" else "info"
+        insert_system_event("monitor_action", level, "cebraspe-monitor", f"Serviço {verb} pelo painel")
+    else:
+        insert_system_event(
+            "monitor_action",
+            "warn",
+            "cebraspe-monitor",
+            f"Falha ao executar {action}: {msg[:140]}",
+        )
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_post_screen(ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
     """POST /api/screen/on|off - turn physical screen on or off."""
     action = params[0]
-    ok, msg = control_screen(action)
+    source = f"manual_panel:{ctx.client_ip}" if ctx.client_ip else "manual_panel"
+    ok, msg = control_screen(action, source)
     return (200 if ok else 400), {"ok": ok, "message": msg}
 
 
@@ -184,7 +212,26 @@ def handle_post_alerts_config(ctx: RequestContext, _params: tuple[str, ...]) -> 
 def handle_post_alerts_test(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
     """POST /api/alerts/test - send test alert to configured Telegram chat."""
     host = read_hostname()
-    ok, msg = send_telegram_msg(f"[OK] Teste de alerta do {host} funcionando!")
+    ok, msg = send_telegram_msg(
+        f"<b>[TESTE OK]</b> Conexão com <code>{host}</code> funcionando normalmente."
+    )
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_post_alerts_notify(ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/alerts/notify - forward custom notification text to Telegram."""
+    raw = ctx.body_bytes or b"{}"
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return 400, {"ok": False, "message": "JSON inválido"}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return 400, {"ok": False, "message": "JSON inválido"}
+
+    text = str(data.get("message", "")).strip()
+    if not text:
+        return 400, {"ok": False, "message": "Campo message obrigatório"}
+    ok, msg = send_telegram_msg(text[:1000])
     return (200 if ok else 400), {"ok": ok, "message": msg}
 
 
@@ -192,10 +239,16 @@ def handle_post_power(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[in
     """POST /api/power/reboot|shutdown - trigger system reboot or poweroff via sudo."""
     action = params[0]
     target_cmd = "/sbin/reboot" if action == "reboot" else "/sbin/poweroff"
+    host = read_hostname()
+    insert_system_event("power", "warn", host, f"Comando {action} solicitado pelo painel")
+    plug_note = ""
+    if action == "shutdown":
+        plug_ok, plug_msg = schedule_plug_off(120)
+        plug_note = f" ({plug_msg})" if plug_ok else f" (Aviso tomada: {plug_msg})"
     cfg = load_telegram_cfg()
     if cfg.get("enabled") and cfg.get("bot_token") and cfg.get("chat_id"):
         verb = "Reiniciando" if action == "reboot" else "Desligando"
-        send_telegram_msg(f"[ENERGIA] {verb} {read_hostname()} pelo painel...")
+        send_telegram_msg(f"<b>[ENERGIA]</b> {verb} <code>{read_hostname()}</code> pelo painel.{plug_note}")
     try:
         res = subprocess.run(
             ["sudo", "-n", target_cmd],

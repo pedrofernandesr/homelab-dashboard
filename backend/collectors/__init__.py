@@ -35,6 +35,7 @@ from backend.collectors.rapl import (
 )
 from backend.collectors.services import read_services
 from backend.collectors.temp import read_thermals
+from backend.collectors.ewelink import read_ewelink_plug
 
 
 def safe_call(fn: Callable[[], Any], default: Any) -> Any:

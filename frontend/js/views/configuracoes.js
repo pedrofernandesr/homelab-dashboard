@@ -14,19 +14,47 @@ const SOURCE_LABELS = {
   auto: "Automático (DPMS)",
 };
 
+const DEFAULT_CEBRASPE_MONITORS = [
+  {
+    id: "pm_ma_26",
+    name: "PM MA 26",
+    url: "https://www.cebraspe.org.br/concursos/pm_ma_26",
+    items_count: null,
+    active: false,
+    status: "unavailable",
+  },
+  {
+    id: "cbm_ma_26",
+    name: "CBM MA 26",
+    url: "https://www.cebraspe.org.br/concursos/cbm_ma_26",
+    items_count: null,
+    active: false,
+    status: "unavailable",
+  },
+];
+
 export const configuracoesView = {
   _sliderDragging: false,
   _formSeeded: false,
+  _lastCheckTs: null,
+  _cebraspeStatus: "unavailable",
+  _tickTimer: null,
 
   mount(container) {
     this._sliderDragging = false;
     this._formSeeded = false;
+    this._lastCheckTs = null;
+    this._cebraspeStatus = "unavailable";
+    if (this._tickTimer) {
+      window.clearInterval(this._tickTimer);
+      this._tickTimer = null;
+    }
 
     container.innerHTML = `
       <div class="page-header">
         <div class="page-heading">
           <h1 class="page-title">Configurações e Controle</h1>
-          <p class="page-subtitle">Controle físico de tela e brilho, notificações automáticas via Telegram e ações críticas de energia.</p>
+          <p class="page-subtitle">Controle físico de tela e brilho, notificações via Telegram, monitor Cebraspe e ações críticas de energia.</p>
         </div>
       </div>
 
@@ -79,8 +107,9 @@ export const configuracoesView = {
           <div id="cfgScreenEventsSlot"></div>
         </section>
 
-        <!-- Telegram Alerts -->
-        <section class="card span-6" aria-label="Alertas Telegram">
+        <div class="span-6 cfg-right-stack">
+          <!-- Telegram Alerts -->
+          <section class="card" aria-label="Alertas Telegram">
           <div class="card-head">
             <div>
               <div class="section-label">Monitoramento Remoto</div>
@@ -136,6 +165,36 @@ export const configuracoesView = {
             </div>
           </form>
         </section>
+
+          <!-- Cebraspe Monitors -->
+          <section class="card" aria-label="Monitores Cebraspe">
+            <div class="card-head">
+              <div>
+                <div class="section-label">Editais e Concursos</div>
+                <h2 class="card-title">Monitores Cebraspe</h2>
+              </div>
+              <span class="badge badge-neutral" id="cfgCebraspeBadge">
+                <span class="dot"></span>
+                <span>Indisponível</span>
+              </span>
+            </div>
+
+            <div class="monitor-list" id="cfgCebraspeList"></div>
+
+            <div class="monitor-footer">
+              <span class="field-hint mono" id="cfgCebraspeServiceHint">cebraspe-monitor.service</span>
+              <button
+                type="button"
+                class="btn btn-primary"
+                id="cfgCebraspeToggleBtn"
+                data-monitor-action="start"
+              >
+                ${iconSvg("play", 15)}
+                <span>Ativar</span>
+              </button>
+            </div>
+          </section>
+        </div>
       </div>
 
       <!-- Critical Power Zone -->
@@ -167,6 +226,38 @@ export const configuracoesView = {
     `;
 
     this._bindEvents(container);
+    this._tickTimer = window.setInterval(() => {
+      if (!document.hidden) {
+        this._renderCebraspeBadge(container);
+      }
+    }, 1000);
+  },
+
+  unmount() {
+    if (this._tickTimer) {
+      window.clearInterval(this._tickTimer);
+      this._tickTimer = null;
+    }
+  },
+
+  _renderCebraspeBadge(container) {
+    const cebraspeBadge = container.querySelector("#cfgCebraspeBadge");
+    if (!cebraspeBadge) return;
+    if (this._cebraspeStatus === "active") {
+      let label = "Ativo";
+      if (isValidNum(this._lastCheckTs) && this._lastCheckTs > 0) {
+        const age = Math.max(0, Math.floor(Date.now() / 1000 - this._lastCheckTs));
+        label = age < 5 ? "Ativo - agora" : `Ativo - há ${age}s`;
+      }
+      cebraspeBadge.className = "badge badge-ok";
+      cebraspeBadge.innerHTML = `<span class="dot dot-ok"></span><span class="mono">${escapeHtml(label)}</span>`;
+    } else if (this._cebraspeStatus === "inactive") {
+      cebraspeBadge.className = "badge badge-neutral";
+      cebraspeBadge.innerHTML = `<span class="dot"></span><span>Parado</span>`;
+    } else {
+      cebraspeBadge.className = "badge badge-warn";
+      cebraspeBadge.innerHTML = `<span class="dot dot-warn"></span><span>Indisponível</span>`;
+    }
   },
 
   _bindEvents(container) {
@@ -177,6 +268,7 @@ export const configuracoesView = {
     const tgForm = container.querySelector("#cfgTgForm");
     const tgSaveBtn = container.querySelector("#cfgTgSaveBtn");
     const tgTestBtn = container.querySelector("#cfgTgTestBtn");
+    const cebraspeToggleBtn = container.querySelector("#cfgCebraspeToggleBtn");
     const rebootBtn = container.querySelector("#cfgRebootBtn");
     const shutdownBtn = container.querySelector("#cfgShutdownBtn");
 
@@ -269,6 +361,31 @@ export const configuracoesView = {
         }
       });
     });
+
+    if (cebraspeToggleBtn) {
+      cebraspeToggleBtn.addEventListener("click", () => {
+        const action = cebraspeToggleBtn.getAttribute("data-monitor-action") || "start";
+        const loadingLabel = action === "start" ? "Ativando..." : "Desativando...";
+        withButtonLoading(cebraspeToggleBtn, loadingLabel, async () => {
+          try {
+            const res = await api.controlCebraspeMonitor(action);
+            showToast({
+              type: "ok",
+              title: action === "start" ? "Monitor Cebraspe ativado" : "Monitor Cebraspe desativado",
+              message: res.message || "Estado do serviço atualizado.",
+            });
+          } catch (err) {
+            showToast({
+              type: "danger",
+              title: "Falha ao controlar Monitor Cebraspe",
+              message: err.message,
+            });
+          } finally {
+            await refreshActiveView();
+          }
+        });
+      });
+    }
 
     rebootBtn.addEventListener("click", () => {
       openDestructiveModal({
@@ -394,10 +511,15 @@ export const configuracoesView = {
                 ${events
                   .map((ev) => {
                     const isOn = ev.state === "on";
+                    let srcText = SOURCE_LABELS[ev.source] || ev.source;
+                    if (typeof ev.source === "string" && ev.source.startsWith("manual_panel:")) {
+                      const ip = ev.source.slice("manual_panel:".length);
+                      srcText = ip ? `Manual (Painel - ${ip})` : "Manual (Painel)";
+                    }
                     return `
                       <tr style="height:48px">
                         <td>
-                          <div style="font-weight:500">${escapeHtml(SOURCE_LABELS[ev.source] || ev.source)}</div>
+                          <div style="font-weight:500">${escapeHtml(srcText)}</div>
                           <div class="mono" style="font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(fmtDateTimeShort(ev.ts))}</div>
                         </td>
                         <td style="text-align:right;width:104px">
@@ -439,6 +561,67 @@ export const configuracoesView = {
       const enabledInput = container.querySelector("#cfgTgEnabled");
       if (chatInput && tg.chat_id) chatInput.value = tg.chat_id;
       if (enabledInput && tg.configured) enabledInput.checked = Boolean(tg.enabled);
+    }
+
+    // Cebraspe monitors status and list
+    const monitors =
+      Array.isArray(d.monitors) && d.monitors.length > 0
+        ? d.monitors
+        : DEFAULT_CEBRASPE_MONITORS;
+    const serviceStatus =
+      Array.isArray(d.monitors) && d.monitors.length > 0
+        ? d.monitors[0].status || (d.monitors.some((m) => m.active) ? "active" : "inactive")
+        : "unavailable";
+    const isActive = serviceStatus === "active";
+    this._cebraspeStatus = serviceStatus;
+    const latestTs = monitors.reduce((acc, m) => {
+      return isValidNum(m.last_check_ts) && m.last_check_ts > acc ? m.last_check_ts : acc;
+    }, 0);
+    this._lastCheckTs = latestTs > 0 ? latestTs : null;
+    this._renderCebraspeBadge(container);
+
+    const cebraspeList = container.querySelector("#cfgCebraspeList");
+    if (cebraspeList) {
+      cebraspeList.innerHTML = monitors
+        .map((m) => {
+          const countText = isValidNum(m.items_count)
+            ? `${m.items_count} ${m.items_count === 1 ? "item monitorado" : "itens monitorados"}`
+            : "Sem dados locais";
+          const safeUrl =
+            typeof m.url === "string" && (m.url.startsWith("https://") || m.url.startsWith("http://"))
+              ? m.url
+              : "";
+          return `
+            <div class="monitor-row">
+              <div class="monitor-info">
+                <div class="monitor-name">
+                  <span class="dot ${m.active ? "dot-ok" : ""}"></span>
+                  <span>${escapeHtml(m.name || m.id)}</span>
+                </div>
+                <div class="monitor-meta">${escapeHtml(countText)}</div>
+              </div>
+              ${
+                safeUrl
+                  ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="monitor-link"><span>Abrir edital</span>${iconSvg("external-link", 14)}</a>`
+                  : `<span class="field-hint">${MISSING}</span>`
+              }
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    const cebraspeToggleBtn = container.querySelector("#cfgCebraspeToggleBtn");
+    if (cebraspeToggleBtn && cebraspeToggleBtn.dataset.loading !== "1") {
+      if (isActive) {
+        cebraspeToggleBtn.className = "btn btn-danger";
+        cebraspeToggleBtn.setAttribute("data-monitor-action", "stop");
+        cebraspeToggleBtn.innerHTML = `${iconSvg("square", 15)}<span>Desativar</span>`;
+      } else {
+        cebraspeToggleBtn.className = "btn btn-primary";
+        cebraspeToggleBtn.setAttribute("data-monitor-action", "start");
+        cebraspeToggleBtn.innerHTML = `${iconSvg("play", 15)}<span>Ativar</span>`;
+      }
     }
   },
 };

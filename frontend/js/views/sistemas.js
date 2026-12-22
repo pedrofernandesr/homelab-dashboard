@@ -23,6 +23,220 @@ import { showToast } from "../ui/toast.js";
 let procSort = { key: "mem", dir: "desc" };
 let lastProjectsSig = "";
 
+const STORAGE_ORDER_KEY = "homelab.projects.order";
+const STORAGE_RECENT_KEY = "homelab.projects.recent";
+const STORAGE_OTHERS_OPEN_KEY = "homelab.projects.othersOpen";
+
+function loadProjectOrder() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_ORDER_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string" && id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveProjectOrder(ids) {
+  try {
+    const clean = Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id) : [];
+    window.localStorage.setItem(STORAGE_ORDER_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota or access errors
+  }
+}
+
+function clearProjectOrder() {
+  try {
+    window.localStorage.removeItem(STORAGE_ORDER_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function loadRecentProjects() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id) => typeof id === "string" && id).slice(0, 2)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordRecentProject(id) {
+  if (!id || typeof id !== "string") return;
+  try {
+    const current = loadRecentProjects().filter((item) => item !== id);
+    const next = [id, ...current].slice(0, 2);
+    window.localStorage.setItem(STORAGE_RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadOthersOpen() {
+  try {
+    return window.localStorage.getItem(STORAGE_OTHERS_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveOthersOpen(isOpen) {
+  try {
+    window.localStorage.setItem(STORAGE_OTHERS_OPEN_KEY, isOpen ? "1" : "0");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function applyProjectOrder(projects, savedOrder) {
+  if (!Array.isArray(savedOrder) || savedOrder.length === 0) {
+    return [...projects];
+  }
+  const indexMap = new Map();
+  savedOrder.forEach((id, idx) => {
+    if (!indexMap.has(id)) indexMap.set(id, idx);
+  });
+  return [...projects].sort((a, b) => {
+    const ia = indexMap.has(a.id) ? indexMap.get(a.id) : Number.MAX_SAFE_INTEGER;
+    const ib = indexMap.has(b.id) ? indexMap.get(b.id) : Number.MAX_SAFE_INTEGER;
+    return ia - ib;
+  });
+}
+
+function reorderIds(currentIds, dragId, targetId) {
+  const fromIdx = currentIds.indexOf(dragId);
+  const toIdx = currentIds.indexOf(targetId);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return [...currentIds];
+  const next = [...currentIds];
+  next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, dragId);
+  return next;
+}
+
+function moveWithinGroup(currentIds, groupIds, pid, dir) {
+  const pos = groupIds.indexOf(pid);
+  if (pos === -1) return [...currentIds];
+  const neighborPos = dir === "prev" ? pos - 1 : pos + 1;
+  if (neighborPos < 0 || neighborPos >= groupIds.length) return [...currentIds];
+  const neighborId = groupIds[neighborPos];
+  const next = currentIds.filter((id) => id !== pid);
+  const neighborIdx = next.indexOf(neighborId);
+  if (neighborIdx === -1) return [...currentIds];
+  const insertAt = dir === "prev" ? neighborIdx : neighborIdx + 1;
+  next.splice(insertAt, 0, pid);
+  return next;
+}
+
+function renderProjectCard(p, groupName, idx, groupLen, isRecentStopped, host) {
+  const st = projectStatusMeta(p);
+  const url = p.port ? `http://${host}:${p.port}` : "";
+  const idAttr = escapeHtml(p.id);
+  const nameAttr = escapeHtml(p.name);
+  const prevDisabled = idx === 0 ? "disabled" : "";
+  const nextDisabled = idx === groupLen - 1 ? "disabled" : "";
+  return `
+    <article
+      class="project-item"
+      draggable="true"
+      data-proj-card="${idAttr}"
+      data-proj-group="${groupName}"
+    >
+      <div class="project-top">
+        <div class="project-title-wrap">
+          <span class="project-drag-handle" title="Arrastar para reordenar" aria-hidden="true">
+            ${iconSvg("grip", 15)}
+          </span>
+          <h3 class="project-name truncate" title="${nameAttr}">${nameAttr}</h3>
+          ${isRecentStopped ? `<span class="project-recent-tag">Recente</span>` : ""}
+        </div>
+        <span class="badge ${st.cls}">
+          <span class="dot ${st.dot}"></span>
+          <span>${escapeHtml(st.label)}</span>
+        </span>
+      </div>
+      <div class="project-meta-row">
+        <div class="project-endpoint">
+          ${
+            url
+              ? `<span>Porta ${escapeHtml(p.port)}</span><span>/</span><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="truncate" title="${escapeHtml(url)}"><span>Abrir</span>${iconSvg("external-link", 14)}</a>`
+              : `<span>Porta ${MISSING}</span>`
+          }
+        </div>
+        <div class="project-order-controls" role="group" aria-label="Reordenar ${nameAttr}">
+          <button
+            type="button"
+            class="project-order-btn"
+            data-proj-move="prev"
+            data-proj-id="${idAttr}"
+            data-proj-group="${groupName}"
+            data-focus-key="move-prev:${idAttr}"
+            aria-label="Mover ${nameAttr} para posição anterior"
+            title="Mover antes"
+            ${prevDisabled}
+          >
+            ${iconSvg("chevron-left", 14)}
+          </button>
+          <button
+            type="button"
+            class="project-order-btn"
+            data-proj-move="next"
+            data-proj-id="${idAttr}"
+            data-proj-group="${groupName}"
+            data-focus-key="move-next:${idAttr}"
+            aria-label="Mover ${nameAttr} para próxima posição"
+            title="Mover depois"
+            ${nextDisabled}
+          >
+            ${iconSvg("chevron-right", 14)}
+          </button>
+        </div>
+      </div>
+      <div class="project-actions">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          data-proj-action="start"
+          data-proj-id="${idAttr}"
+          data-proj-name="${nameAttr}"
+          data-focus-key="action-start:${idAttr}"
+          ${p.status === "running" ? "disabled" : ""}
+        >
+          ${iconSvg("play", 15)}
+          <span>Iniciar</span>
+        </button>
+        <button
+          type="button"
+          class="btn ${p.status === "stopped" ? "btn-secondary" : "btn-danger"}"
+          data-proj-action="stop"
+          data-proj-id="${idAttr}"
+          data-proj-name="${nameAttr}"
+          data-focus-key="action-stop:${idAttr}"
+          ${p.status === "stopped" ? "disabled" : ""}
+        >
+          ${iconSvg("square", 15)}
+          <span>Parar</span>
+        </button>
+        <a
+          href="#/logs?project=${encodeURIComponent(p.id)}"
+          class="btn btn-secondary"
+          data-focus-key="action-logs:${idAttr}"
+          aria-label="Ver logs de ${nameAttr}"
+        >
+          ${iconSvg("terminal", 15)}
+          <span>Logs</span>
+        </a>
+      </div>
+    </article>
+  `;
+}
+
 function renderSkeleton() {
   return `
     <div class="bento-grid mobile-kpi-2col">
@@ -71,8 +285,38 @@ function projectStatusMeta(proj) {
 }
 
 export const sistemasView = {
+  _abortCtrl: null,
+  _projectQuery: "",
+  _draggingId: null,
+  _draggingGroup: null,
+  _lastOrderedIds: [],
+  _lastGroupIds: { active: [], others: [] },
+  _lastProjects: [],
+
+  unmount() {
+    if (this._abortCtrl) {
+      this._abortCtrl.abort();
+      this._abortCtrl = null;
+    }
+    this._draggingId = null;
+    this._draggingGroup = null;
+  },
+
   mount(container) {
+    if (this._abortCtrl) {
+      this._abortCtrl.abort();
+    }
+    this._abortCtrl = new AbortController();
+    const { signal } = this._abortCtrl;
+
     lastProjectsSig = "";
+    this._projectQuery = "";
+    this._draggingId = null;
+    this._draggingGroup = null;
+    this._lastOrderedIds = [];
+    this._lastGroupIds = { active: [], others: [] };
+    this._lastProjects = [];
+
     container.innerHTML = `
       <div class="page-header">
         <div class="page-heading">
@@ -94,54 +338,206 @@ export const sistemasView = {
       <div id="sysBody">${renderSkeleton()}</div>
     `;
 
-    container.addEventListener("click", async (ev) => {
-      const projBtn = ev.target.closest("[data-proj-action]");
-      if (projBtn) {
-        const pid = projBtn.getAttribute("data-proj-id");
-        const pname = projBtn.getAttribute("data-proj-name") || pid;
-        const action = projBtn.getAttribute("data-proj-action");
-        const verb = action === "start" ? "Iniciando..." : "Parando...";
-        await withButtonLoading(projBtn, verb, async () => {
-          try {
-            await api.controlProject(pid, action);
-            showToast({
-              type: "ok",
-              title: action === "start" ? "Projeto iniciado" : "Projeto interrompido",
-              message: `${pname} atualizado com sucesso.`,
-            });
-          } catch (err) {
-            showToast({
-              type: "danger",
-              title: `Falha ao controlar ${pname}`,
-              message: err.message,
-            });
-          } finally {
-            await refreshActiveView();
+    container.addEventListener(
+      "input",
+      (ev) => {
+        const searchInput = ev.target.closest("#sysProjSearchInput");
+        if (!searchInput) return;
+        this._projectQuery = searchInput.value;
+        const clearBtn = container.querySelector("#sysProjSearchClearBtn");
+        if (clearBtn) {
+          clearBtn.classList.toggle("visible", searchInput.value.length > 0);
+        }
+        this._renderProjects(container, this._lastProjects, true);
+      },
+      { signal }
+    );
+
+    container.addEventListener(
+      "click",
+      async (ev) => {
+        const clearBtn = ev.target.closest("#sysProjSearchClearBtn");
+        if (clearBtn) {
+          const searchInput = container.querySelector("#sysProjSearchInput");
+          if (searchInput) {
+            searchInput.value = "";
+            searchInput.focus();
           }
+          clearBtn.classList.remove("visible");
+          this._projectQuery = "";
+          this._renderProjects(container, this._lastProjects, true);
+          return;
+        }
+
+        const resetBtn = ev.target.closest("#sysProjResetOrderBtn");
+        if (resetBtn) {
+          clearProjectOrder();
+          this._renderProjects(container, this._lastProjects, true);
+          showToast({
+            type: "info",
+            title: "Ordem restaurada",
+            message: "Os cards voltaram para a ordem padrão de projects.json.",
+          });
+          return;
+        }
+
+        const moveBtn = ev.target.closest("[data-proj-move]");
+        if (moveBtn && !moveBtn.disabled) {
+          const pid = moveBtn.getAttribute("data-proj-id");
+          const dir = moveBtn.getAttribute("data-proj-move");
+          const group = moveBtn.getAttribute("data-proj-group");
+          const groupIds = this._lastGroupIds[group] || [];
+          const nextOrder = moveWithinGroup(this._lastOrderedIds, groupIds, pid, dir);
+          saveProjectOrder(nextOrder);
+          this._renderProjects(container, this._lastProjects, true);
+          return;
+        }
+
+        const projBtn = ev.target.closest("[data-proj-action]");
+        if (projBtn) {
+          const pid = projBtn.getAttribute("data-proj-id");
+          const pname = projBtn.getAttribute("data-proj-name") || pid;
+          const action = projBtn.getAttribute("data-proj-action");
+          const verb = action === "start" ? "Iniciando..." : "Parando...";
+          await withButtonLoading(projBtn, verb, async () => {
+            try {
+              await api.controlProject(pid, action);
+              if (action === "start") {
+                recordRecentProject(pid);
+              }
+              showToast({
+                type: "ok",
+                title: action === "start" ? "Projeto iniciado" : "Projeto interrompido",
+                message: `${pname} atualizado com sucesso.`,
+              });
+            } catch (err) {
+              showToast({
+                type: "danger",
+                title: `Falha ao controlar ${pname}`,
+                message: err.message,
+              });
+            } finally {
+              await refreshActiveView();
+            }
+          });
+          return;
+        }
+
+        const sortBtn = ev.target.closest("[data-proc-sort]");
+        if (sortBtn) {
+          const key = sortBtn.getAttribute("data-proc-sort");
+          if (procSort.key === key) {
+            procSort.dir = procSort.dir === "desc" ? "asc" : "desc";
+          } else {
+            procSort.key = key;
+            procSort.dir = key === "name" ? "asc" : "desc";
+          }
+          if (this._lastState) {
+            this._renderProcesses(container, this._lastState.stats);
+          }
+          return;
+        }
+
+        const retryBtn = ev.target.closest("[data-sys-retry]");
+        if (retryBtn) {
+          await withButtonLoading(retryBtn, "Atualizando...", () => refreshActiveView());
+        }
+      },
+      { signal }
+    );
+
+    container.addEventListener(
+      "dragstart",
+      (ev) => {
+        const card = ev.target.closest("[data-proj-card]");
+        if (!card) return;
+        if (ev.target.closest("button, a, input")) {
+          ev.preventDefault();
+          return;
+        }
+        const pid = card.getAttribute("data-proj-card");
+        const group = card.getAttribute("data-proj-group");
+        if (!pid || !group) return;
+        this._draggingId = pid;
+        this._draggingGroup = group;
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = "move";
+          ev.dataTransfer.setData("text/plain", pid);
+        }
+        card.classList.add("is-dragging");
+      },
+      { signal }
+    );
+
+    container.addEventListener(
+      "dragover",
+      (ev) => {
+        if (!this._draggingId) return;
+        const targetCard = ev.target.closest("[data-proj-card]");
+        container.querySelectorAll(".project-item.is-drag-over").forEach((el) => {
+          if (el !== targetCard) el.classList.remove("is-drag-over");
         });
-        return;
-      }
-
-      const sortBtn = ev.target.closest("[data-proc-sort]");
-      if (sortBtn) {
-        const key = sortBtn.getAttribute("data-proc-sort");
-        if (procSort.key === key) {
-          procSort.dir = procSort.dir === "desc" ? "asc" : "desc";
-        } else {
-          procSort.key = key;
-          procSort.dir = key === "name" ? "asc" : "desc";
+        if (!targetCard) return;
+        const targetId = targetCard.getAttribute("data-proj-card");
+        const targetGroup = targetCard.getAttribute("data-proj-group");
+        if (targetId && targetId !== this._draggingId && targetGroup === this._draggingGroup) {
+          ev.preventDefault();
+          if (ev.dataTransfer) {
+            ev.dataTransfer.dropEffect = "move";
+          }
+          targetCard.classList.add("is-drag-over");
         }
-        if (this._lastState) {
-          this._renderProcesses(container, this._lastState.stats);
-        }
-        return;
-      }
+      },
+      { signal }
+    );
 
-      const retryBtn = ev.target.closest("[data-sys-retry]");
-      if (retryBtn) {
-        await withButtonLoading(retryBtn, "Atualizando...", () => refreshActiveView());
-      }
-    });
+    container.addEventListener(
+      "dragleave",
+      (ev) => {
+        const targetCard = ev.target.closest("[data-proj-card]");
+        if (targetCard && !targetCard.contains(ev.relatedTarget)) {
+          targetCard.classList.remove("is-drag-over");
+        }
+      },
+      { signal }
+    );
+
+    container.addEventListener(
+      "drop",
+      (ev) => {
+        if (!this._draggingId) return;
+        const targetCard = ev.target.closest("[data-proj-card]");
+        if (!targetCard) return;
+        const targetId = targetCard.getAttribute("data-proj-card");
+        const targetGroup = targetCard.getAttribute("data-proj-group");
+        if (!targetId || targetId === this._draggingId || targetGroup !== this._draggingGroup) {
+          return;
+        }
+        ev.preventDefault();
+        const nextOrder = reorderIds(this._lastOrderedIds, this._draggingId, targetId);
+        saveProjectOrder(nextOrder);
+        this._draggingId = null;
+        this._draggingGroup = null;
+        container.querySelectorAll(".project-item.is-dragging, .project-item.is-drag-over").forEach((el) => {
+          el.classList.remove("is-dragging", "is-drag-over");
+        });
+        this._renderProjects(container, this._lastProjects, true);
+      },
+      { signal }
+    );
+
+    container.addEventListener(
+      "dragend",
+      () => {
+        this._draggingId = null;
+        this._draggingGroup = null;
+        container.querySelectorAll(".project-item.is-dragging, .project-item.is-drag-over").forEach((el) => {
+          el.classList.remove("is-dragging", "is-drag-over");
+        });
+        this._renderProjects(container, this._lastProjects, false);
+      },
+      { signal }
+    );
   },
 
   _ensureShell(bodyEl) {
@@ -220,6 +616,27 @@ export const sistemasView = {
               </div>
               <span class="badge badge-neutral" id="sysProjSummary"><span class="dot"></span><span>0 ativos</span></span>
             </div>
+            <div class="projects-toolbar">
+              <div class="input-icon-wrap projects-search-wrap">
+                ${iconSvg("search", 15)}
+                <label for="sysProjSearchInput" class="sr-only">Filtrar projetos</label>
+                <input
+                  id="sysProjSearchInput"
+                  type="text"
+                  class="input"
+                  style="padding-right:34px"
+                  placeholder="Filtrar projetos por nome ou porta..."
+                  autocomplete="off"
+                />
+                <button type="button" class="input-clear-btn" id="sysProjSearchClearBtn" aria-label="Limpar busca">
+                  ${iconSvg("x", 14)}
+                </button>
+              </div>
+              <button type="button" class="btn btn-ghost projects-reset-btn" id="sysProjResetOrderBtn" hidden>
+                ${iconSvg("rotate-ccw", 14)}
+                <span>Restaurar ordem</span>
+              </button>
+            </div>
             <div id="sysProjectsSlot"></div>
           </section>
 
@@ -261,6 +678,171 @@ export const sistemasView = {
         </div>
       </div>
     `;
+  },
+
+  _renderProjects(container, projects, force = false) {
+    const projSlot = container.querySelector("#sysProjectsSlot");
+    if (!projSlot) return;
+    const hasBusyBtn = projSlot.querySelector('[data-loading="1"]');
+    if (!force && (hasBusyBtn || this._draggingId)) return;
+
+    const savedOrder = loadProjectOrder();
+    const recentIds = loadRecentProjects();
+    const othersOpenSaved = loadOthersOpen();
+    const q = this._projectQuery.trim().toLowerCase();
+
+    const resetBtn = container.querySelector("#sysProjResetOrderBtn");
+    if (resetBtn) {
+      resetBtn.hidden = savedOrder.length === 0;
+    }
+
+    const sig = JSON.stringify({ projects, savedOrder, recentIds, q, othersOpenSaved });
+    if (!force && sig === lastProjectsSig) return;
+    lastProjectsSig = sig;
+
+    const activeEl = document.activeElement;
+    const activeFocusKey =
+      activeEl && projSlot.contains(activeEl) ? activeEl.getAttribute("data-focus-key") : null;
+
+    if (projects.length === 0) {
+      this._lastOrderedIds = [];
+      this._lastGroupIds = { active: [], others: [] };
+      projSlot.innerHTML = `
+        <div class="empty-state">
+          ${iconSvg("layers", 28)}
+          <div class="empty-title">Nenhum projeto configurado</div>
+          <div class="empty-desc">Adicione suas aplicações Docker Compose em projects.json a partir do modelo projects.example.json.</div>
+        </div>
+      `;
+      return;
+    }
+
+    const ordered = applyProjectOrder(projects, savedOrder);
+    this._lastOrderedIds = ordered.map((p) => p.id);
+
+    const filtered = q
+      ? ordered.filter(
+          (p) =>
+            String(p.name || "").toLowerCase().includes(q) ||
+            String(p.id || "").toLowerCase().includes(q) ||
+            String(p.port || "").toLowerCase().includes(q)
+        )
+      : ordered;
+
+    if (filtered.length === 0) {
+      this._lastGroupIds = { active: [], others: [] };
+      projSlot.innerHTML = `
+        <div class="empty-state">
+          ${iconSvg("search", 26)}
+          <div class="empty-title">Nenhum projeto encontrado</div>
+          <div class="empty-desc">Nenhum resultado para "${escapeHtml(this._projectQuery.trim())}".</div>
+        </div>
+      `;
+      return;
+    }
+
+    const recentSet = new Set(recentIds);
+    const activeGroup = [];
+    const othersGroup = [];
+    for (const p of filtered) {
+      if (p.status === "running" || p.status === "partial" || recentSet.has(p.id)) {
+        activeGroup.push(p);
+      } else {
+        othersGroup.push(p);
+      }
+    }
+
+    this._lastGroupIds = {
+      active: activeGroup.map((p) => p.id),
+      others: othersGroup.map((p) => p.id),
+    };
+
+    const host = window.location.hostname || "localhost";
+    const activeHtml =
+      activeGroup.length > 0
+        ? `<div class="projects-grid">${activeGroup
+            .map((p, idx) =>
+              renderProjectCard(
+                p,
+                "active",
+                idx,
+                activeGroup.length,
+                p.status === "stopped" && recentSet.has(p.id),
+                host
+              )
+            )
+            .join("")}</div>`
+        : `<div class="projects-empty-inline">Nenhum projeto em execução ou iniciado recentemente.</div>`;
+
+    const shouldOpen = q ? true : othersOpenSaved;
+    const othersHtml =
+      othersGroup.length > 0
+        ? `
+          <details class="projects-collapsible" id="sysOtherProjectsDetails" ${shouldOpen ? "open" : ""}>
+            <summary class="projects-collapsible-summary" data-focus-key="summary-others">
+              <span>Demais projetos (${othersGroup.length})</span>
+              ${iconSvg("chevron-right", 16, "projects-collapsible-chevron")}
+            </summary>
+            <div class="projects-collapsible-body">
+              <div class="projects-grid">
+                ${othersGroup
+                  .map((p, idx) =>
+                    renderProjectCard(p, "others", idx, othersGroup.length, false, host)
+                  )
+                  .join("")}
+              </div>
+            </div>
+          </details>
+        `
+        : "";
+
+    projSlot.innerHTML = `
+      <div class="projects-group">
+        <div class="projects-group-head">
+          <span class="section-label">Em execução e Recentes</span>
+          <span class="card-sub mono">${activeGroup.length}</span>
+        </div>
+        ${activeHtml}
+      </div>
+      ${othersHtml}
+    `;
+
+    const detailsEl = projSlot.querySelector("#sysOtherProjectsDetails");
+    if (detailsEl) {
+      detailsEl.addEventListener("toggle", () => {
+        if (!this._projectQuery.trim() && detailsEl.open !== loadOthersOpen()) {
+          saveOthersOpen(detailsEl.open);
+        }
+      });
+    }
+
+    if (activeFocusKey) {
+      const esc =
+        window.CSS && typeof window.CSS.escape === "function"
+          ? window.CSS.escape(activeFocusKey)
+          : activeFocusKey.replace(/"/g, '\\"');
+      let targetFocus = projSlot.querySelector(`[data-focus-key="${esc}"]`);
+      if (!targetFocus || targetFocus.disabled) {
+        if (activeFocusKey.startsWith("move-prev:")) {
+          const pid = activeFocusKey.slice("move-prev:".length);
+          const altEsc =
+            window.CSS && typeof window.CSS.escape === "function"
+              ? window.CSS.escape(`move-next:${pid}`)
+              : `move-next:${pid}`.replace(/"/g, '\\"');
+          targetFocus = projSlot.querySelector(`[data-focus-key="${altEsc}"]`);
+        } else if (activeFocusKey.startsWith("move-next:")) {
+          const pid = activeFocusKey.slice("move-next:".length);
+          const altEsc =
+            window.CSS && typeof window.CSS.escape === "function"
+              ? window.CSS.escape(`move-prev:${pid}`)
+              : `move-prev:${pid}`.replace(/"/g, '\\"');
+          targetFocus = projSlot.querySelector(`[data-focus-key="${altEsc}"]`);
+        }
+      }
+      if (targetFocus && !targetFocus.disabled) {
+        targetFocus.focus({ preventScroll: true });
+      }
+    }
   },
 
   _renderProcesses(container, d) {
@@ -506,8 +1088,9 @@ export const sistemasView = {
       });
     }
 
-    // Managed Projects (only re-render when project states change and no button is loading)
+    // Managed Projects (grouped, collapsible, searchable, reorderable)
     const projects = Array.isArray(d.projects) ? d.projects : [];
+    this._lastProjects = projects;
     const runningProjs = projects.filter((p) => p.status === "running").length;
     const projSummary = container.querySelector("#sysProjSummary");
     if (projSummary) {
@@ -517,83 +1100,7 @@ export const sistemasView = {
       projSummary.innerHTML = `<span class="dot ${dotCls}"></span><span>${runningProjs}/${projects.length} rodando</span>`;
     }
 
-    const projSlot = container.querySelector("#sysProjectsSlot");
-    const hasBusyBtn = projSlot && projSlot.querySelector('[data-loading="1"]');
-    const sig = JSON.stringify(projects);
-    if (projSlot && !hasBusyBtn && sig !== lastProjectsSig) {
-      lastProjectsSig = sig;
-      if (projects.length === 0) {
-        projSlot.innerHTML = `
-          <div class="empty-state">
-            ${iconSvg("layers", 28)}
-            <div class="empty-title">Nenhum projeto configurado</div>
-            <div class="empty-desc">Adicione suas aplicações Docker Compose em projects.json a partir do modelo projects.example.json.</div>
-          </div>
-        `;
-      } else {
-        const host = window.location.hostname || "localhost";
-        projSlot.innerHTML = `
-          <div class="projects-grid">
-            ${projects
-              .map((p) => {
-                const st = projectStatusMeta(p);
-                const url = p.port ? `http://${host}:${p.port}` : "";
-                return `
-                  <article class="project-item">
-                    <div class="project-top">
-                      <h3 class="project-name truncate" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h3>
-                      <span class="badge ${st.cls}">
-                        <span class="dot ${st.dot}"></span>
-                        <span>${escapeHtml(st.label)}</span>
-                      </span>
-                    </div>
-                    <div class="project-endpoint">
-                      ${
-                        url
-                          ? `<span>Porta ${escapeHtml(p.port)}</span><span>/</span><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="truncate" title="${escapeHtml(url)}"><span>Abrir</span>${iconSvg("external-link", 14)}</a>`
-                          : `<span>Porta ${MISSING}</span>`
-                      }
-                    </div>
-                    <div class="project-actions">
-                      <button
-                        type="button"
-                        class="btn btn-secondary"
-                        data-proj-action="start"
-                        data-proj-id="${escapeHtml(p.id)}"
-                        data-proj-name="${escapeHtml(p.name)}"
-                        ${p.status === "running" ? "disabled" : ""}
-                      >
-                        ${iconSvg("play", 15)}
-                        <span>Iniciar</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="btn ${p.status === "stopped" ? "btn-secondary" : "btn-danger"}"
-                        data-proj-action="stop"
-                        data-proj-id="${escapeHtml(p.id)}"
-                        data-proj-name="${escapeHtml(p.name)}"
-                        ${p.status === "stopped" ? "disabled" : ""}
-                      >
-                        ${iconSvg("square", 15)}
-                        <span>Parar</span>
-                      </button>
-                      <a
-                        href="#/logs?project=${encodeURIComponent(p.id)}"
-                        class="btn btn-secondary"
-                        aria-label="Ver logs de ${escapeHtml(p.name)}"
-                      >
-                        ${iconSvg("terminal", 15)}
-                        <span>Logs</span>
-                      </a>
-                    </div>
-                  </article>
-                `;
-              })
-              .join("")}
-          </div>
-        `;
-      }
-    }
+    this._renderProjects(container, projects, false);
 
     // Systemd services
     const svcSlot = container.querySelector("#sysServicesSlot");

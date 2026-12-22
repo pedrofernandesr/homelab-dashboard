@@ -402,6 +402,12 @@ export const hardwareView = {
         const sumSub = Math.max(pw.cpu_watts, coreW + uncoreW + dramW, 0.01);
         const restW = Math.max(0, pw.cpu_watts - coreW - uncoreW);
 
+        const plug = d.plug;
+        const plugRows = plug
+          ? `<div class="kv-row"><span class="kv-key">Tomada Real</span><span class="kv-val">${isValidNum(plug.power_w) ? `${plug.power_w.toFixed(2)} W` : MISSING}${isValidNum(plug.est_month_brl) ? ` (R$ ${plug.est_month_brl.toFixed(2)}/mês)` : ""}</span></div>
+             <div class="kv-row"><span class="kv-key">Tensão / Hoje</span><span class="kv-val">${isValidNum(plug.voltage_v) ? `${plug.voltage_v.toFixed(1)} V` : MISSING} / ${isValidNum(plug.day_kwh) ? `${plug.day_kwh.toFixed(2)} kWh` : MISSING}</span></div>`
+          : "";
+
         raplSlot.innerHTML = `
           <div class="stacked-bar" style="margin-bottom:8px" title="Decomposição RAPL">
             <div class="stacked-seg seg-accent" style="width:${((coreW / sumSub) * 100).toFixed(1)}%"></div>
@@ -414,6 +420,7 @@ export const hardwareView = {
             <div class="kv-row"><span class="kv-key">Core / Uncore</span><span class="kv-val">${isValidNum(rapl.core) ? `${rapl.core.toFixed(2)} W` : MISSING} / ${isValidNum(rapl.uncore) ? `${rapl.uncore.toFixed(2)} W` : MISSING}</span></div>
             <div class="kv-row"><span class="kv-key">DRAM</span><span class="kv-val">${isValidNum(rapl.dram) ? `${rapl.dram.toFixed(2)} W` : MISSING}</span></div>
             <div class="kv-row"><span class="kv-key">Total Estimado</span><span class="kv-val">${isValidNum(pw.est_total_watts) ? `${pw.est_total_watts.toFixed(1)} W` : MISSING}</span></div>
+            ${plugRows}
           </div>
         `;
       }

@@ -84,6 +84,11 @@ export const api = {
       method: "POST",
       timeoutMs: 120000,
     }),
+  controlCebraspeMonitor: (action) =>
+    request(`/api/monitors/cebraspe/${encodeURIComponent(action)}`, {
+      method: "POST",
+      timeoutMs: 12000,
+    }),
   controlScreen: (action) =>
     request(`/api/screen/${encodeURIComponent(action)}`, { method: "POST", timeoutMs: 8000 }),
   setBacklight: (pct) =>

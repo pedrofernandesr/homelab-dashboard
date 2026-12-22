@@ -3,7 +3,7 @@
 import { api } from "../api.js";
 import { setSelectedLogProject } from "../store.js";
 import { withButtonLoading } from "../ui/button-loading.js";
-import { escapeHtml } from "../ui/format.js";
+import { escapeHtml, fmtDateTimeShort } from "../ui/format.js";
 import { createIconEl, iconSvg } from "../ui/icons.js";
 import { showToast } from "../ui/toast.js";
 
@@ -55,6 +55,7 @@ export const logsView = {
   _debounceTimer: null,
   _pollTimer: null,
   _currentPid: "",
+  _lastEventsKey: "",
 
   mount(container, state) {
     this._rawLogs = "";
@@ -63,6 +64,7 @@ export const logsView = {
     this._query = "";
     this._autoScroll = true;
     this._error = null;
+    this._lastEventsKey = "";
     this._currentPid = state.selectedLogProject || "";
 
     container.innerHTML = `
@@ -129,6 +131,17 @@ export const logsView = {
         </div>
 
         <div class="log-viewport" id="logViewport" tabindex="0" role="log" aria-label="Saída de logs do projeto"></div>
+      </section>
+
+      <section class="card" style="margin-top:16px" aria-label="Eventos do Servidor e Containers">
+        <div class="card-head">
+          <div>
+            <div class="section-label">Auditoria de Sistema</div>
+            <h2 class="card-title">Eventos do Servidor e Containers</h2>
+          </div>
+          <span class="card-sub mono" id="sysEventsCount">0 registros</span>
+        </div>
+        <div id="sysEventsSlot"></div>
       </section>
     `;
 
@@ -236,6 +249,7 @@ export const logsView = {
     });
 
     this._syncProjectOptions(container, state);
+    this._renderSystemEvents(container, state);
     if (this._currentPid) {
       this._fetchLogs(container, true);
     } else {
@@ -465,9 +479,82 @@ export const logsView = {
     }
   },
 
+  _renderSystemEvents(container, state) {
+    const slot = container.querySelector("#sysEventsSlot");
+    const countEl = container.querySelector("#sysEventsCount");
+    if (!slot) return;
+
+    const events = Array.isArray(state.stats?.system_events) ? state.stats.system_events : [];
+    const key = `${events.length}:${events[0]?.ts || 0}:${events[0]?.kind || ""}`;
+    if (key === this._lastEventsKey) return;
+    this._lastEventsKey = key;
+
+    if (countEl) {
+      countEl.textContent = `${events.length} ${events.length === 1 ? "registro" : "registros"}`;
+    }
+
+    if (events.length === 0) {
+      slot.innerHTML = `
+        <div class="empty-state" style="min-height:110px;padding:16px">
+          ${iconSvg("activity", 22)}
+          <div class="empty-desc">Nenhum evento de sistema ou container registrado ainda.</div>
+        </div>
+      `;
+      return;
+    }
+
+    const kindLabels = {
+      boot: "Boot",
+      container_stopped: "Container Parou",
+      container_started: "Container Subiu",
+      high_temp: "Temperatura Alta",
+      high_disk: "Disco Alto",
+      project_action: "Projeto",
+      monitor_action: "Monitor",
+      power: "Energia",
+    };
+
+    slot.innerHTML = `
+      <div class="table-scroll" style="max-height:280px">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Horário</th>
+              <th>Evento</th>
+              <th>Alvo</th>
+              <th>Detalhes</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${events
+              .map((ev) => {
+                const lvl = ["ok", "warn", "danger", "info"].includes(ev.level) ? ev.level : "neutral";
+                const label = kindLabels[ev.kind] || ev.kind || "Evento";
+                return `
+                  <tr>
+                    <td class="mono" style="white-space:nowrap;font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(fmtDateTimeShort(ev.ts))}</td>
+                    <td style="white-space:nowrap">
+                      <span class="badge badge-${lvl}">
+                        <span class="dot dot-${lvl}"></span>
+                        <span>${escapeHtml(label)}</span>
+                      </span>
+                    </td>
+                    <td class="mono" style="white-space:nowrap;font-weight:500">${escapeHtml(ev.target || "--")}</td>
+                    <td style="color:var(--text-muted)">${escapeHtml(ev.detail || "--")}</td>
+                  </tr>
+                `;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  },
+
   update(container, state) {
     const prevPid = this._currentPid;
     this._syncProjectOptions(container, state);
+    this._renderSystemEvents(container, state);
     if (!prevPid && this._currentPid) {
       this._fetchLogs(container, true);
     }

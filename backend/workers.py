@@ -3,6 +3,7 @@
 from urllib.request import urlopen
 import json
 import shutil
+import subprocess
 import threading
 import time
 
@@ -14,7 +15,7 @@ from backend.collectors import (
     read_uptime,
 )
 from backend.config import load_telegram_cfg
-from backend.db import init_db, insert_metric_point
+from backend.db import init_db, insert_metric_point, insert_system_event
 from backend.projects import read_docker_containers
 from backend.screen import check_and_log_auto_transition, read_screen_state
 from backend.telegram_bot import handle_telegram_command, send_telegram_msg
@@ -90,59 +91,104 @@ def telegram_command_poller(stop_event: threading.Event | None = None) -> None:
                 break
 
 
+def _inspect_container_exit(name: str) -> str:
+    """Return exit code and OOM status for a stopped Docker container."""
+    try:
+        res = subprocess.run(
+            [
+                "docker",
+                "inspect",
+                name,
+                "--format",
+                "{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.Error}}",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return "Container encerrado"
+        parts = res.stdout.strip().split("|", 3)
+        status = parts[0] if len(parts) > 0 else "exited"
+        exit_code = parts[1] if len(parts) > 1 else "?"
+        oom = parts[2] if len(parts) > 2 else "false"
+        err = parts[3].strip() if len(parts) > 3 else ""
+        detail = f"Status={status}, ExitCode={exit_code}, OOMKilled={oom}"
+        if err:
+            detail += f" ({err[:120]})"
+        return detail
+    except (OSError, subprocess.SubprocessError):
+        return "Container encerrado"
+
+
 def alerts_monitor(stop_event: threading.Event | None = None) -> None:
-    """Monitor boot, temperature, disk usage, and container state for Telegram alerts."""
+    """Monitor boot, temperature, disk usage, and container state for logs and Telegram alerts."""
     ev = stop_event or _stop_event
+    init_db()
     last_alert: dict[str, float] = {}
     prev_running: set[str] = set()
+    initialized_containers = False
     boot_notified = False
+    boot_logged = False
     while not ev.is_set():
         try:
             cfg = load_telegram_cfg()
-            if cfg.get("enabled") and cfg.get("bot_token") and cfg.get("chat_id"):
-                now = time.time()
-                host = read_hostname()
+            tg_active = bool(cfg.get("enabled") and cfg.get("bot_token") and cfg.get("chat_id"))
+            now = time.time()
+            host = read_hostname()
 
-                if not boot_notified:
-                    up = read_uptime()
-                    up_str = f"{up}s" if up is not None else "--"
-                    ok, _ = send_telegram_msg(f"[OK] {host} online! (Uptime: {up_str})")
-                    if ok:
-                        boot_notified = True
+            up = read_uptime()
+            up_str = f"{up}s" if up is not None else "--"
+            if not boot_logged:
+                insert_system_event("boot", "ok", host, f"Servidor online (uptime {up_str})")
+                boot_logged = True
+            if tg_active and not boot_notified:
+                ok, _ = send_telegram_msg(f"[OK] {host} online! (Uptime: {up_str})")
+                if ok:
+                    boot_notified = True
 
-                thermals = read_thermals()
-                if thermals and thermals[0]["temp_c"] >= 75.0:
-                    if now - last_alert.get("temp", 0) > 600:
-                        send_telegram_msg(
-                            f"[ALERTA] CPU em {thermals[0]['temp_c']} C no {host}!"
-                        )
-                        last_alert["temp"] = now
+            thermals = read_thermals()
+            if thermals and thermals[0]["temp_c"] >= 75.0:
+                if now - last_alert.get("temp", 0) > 600:
+                    temp_c = thermals[0]["temp_c"]
+                    insert_system_event("high_temp", "warn", host, f"CPU em {temp_c} C")
+                    if tg_active:
+                        send_telegram_msg(f"[ALERTA] CPU em {temp_c} C no {host}!")
+                    last_alert["temp"] = now
 
-                try:
-                    root_usage = shutil.disk_usage("/")
-                    if root_usage.total > 0:
-                        pct = (root_usage.used / root_usage.total) * 100
-                        if pct >= 85.0 and now - last_alert.get("disk", 0) > 3600:
-                            send_telegram_msg(
-                                f"[ALERTA] Disco / em {pct:.1f}% no {host}!"
-                            )
-                            last_alert["disk"] = now
-                except OSError:
-                    pass
+            try:
+                root_usage = shutil.disk_usage("/")
+                if root_usage.total > 0:
+                    pct = (root_usage.used / root_usage.total) * 100
+                    if pct >= 85.0 and now - last_alert.get("disk", 0) > 3600:
+                        insert_system_event("high_disk", "warn", host, f"Disco / em {pct:.1f}%")
+                        if tg_active:
+                            send_telegram_msg(f"[ALERTA] Disco / em {pct:.1f}% no {host}!")
+                        last_alert["disk"] = now
+            except OSError:
+                pass
 
-                cur_running = {
-                    c["name"]
-                    for c in read_docker_containers()
-                    if c.get("state") == "running" and c.get("name")
-                }
+            cur_running = {
+                c["name"]
+                for c in read_docker_containers()
+                if c.get("state") == "running" and c.get("name")
+            }
+            if initialized_containers:
                 stopped = prev_running - cur_running
-                if stopped and now - last_alert.get("docker", 0) > 60:
+                started = cur_running - prev_running
+                for cname in sorted(stopped):
+                    detail = _inspect_container_exit(cname)
+                    insert_system_event("container_stopped", "danger", cname, detail)
+                for cname in sorted(started):
+                    insert_system_event("container_started", "ok", cname, "Container em execução")
+                if stopped and tg_active and now - last_alert.get("docker", 0) > 60:
                     names = ", ".join(sorted(stopped))
-                    send_telegram_msg(
-                        f"[ALERTA] Container parou no {host}: {names}"
-                    )
+                    send_telegram_msg(f"[ALERTA] Container parou no {host}: {names}")
                     last_alert["docker"] = now
-                prev_running = cur_running
+            prev_running = cur_running
+            initialized_containers = True
         except Exception:
             pass
         if ev.wait(30.0):

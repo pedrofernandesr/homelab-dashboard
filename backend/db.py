@@ -31,6 +31,18 @@ def init_db() -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS system_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    level TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    detail TEXT NOT NULL
+                )
+                """
+            )
     except sqlite3.Error:
         pass
 
@@ -100,5 +112,41 @@ def read_screen_events(limit: int = 20) -> list[dict]:
                 (int(limit),),
             ).fetchall()
         return [{"ts": r[0], "state": r[1], "source": r[2]} for r in rows]
+    except sqlite3.Error:
+        return []
+
+
+def insert_system_event(
+    kind: str, level: str, target: str, detail: str, ts: int | None = None
+) -> None:
+    """Insert a server or container lifecycle event and retain latest 300 entries."""
+    now = int(time.time()) if ts is None else int(ts)
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute(
+                "INSERT INTO system_events (ts, kind, level, target, detail) VALUES (?, ?, ?, ?, ?)",
+                (now, kind, level, target, detail),
+            )
+            conn.execute(
+                "DELETE FROM system_events WHERE id NOT IN ("
+                "SELECT id FROM system_events ORDER BY id DESC LIMIT 300"
+                ")"
+            )
+    except sqlite3.Error:
+        pass
+
+
+def read_system_events(limit: int = 30) -> list[dict]:
+    """Return the most recent server and container lifecycle events."""
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            rows = conn.execute(
+                "SELECT ts, kind, level, target, detail FROM system_events ORDER BY id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [
+            {"ts": r[0], "kind": r[1], "level": r[2], "target": r[3], "detail": r[4]}
+            for r in rows
+        ]
     except sqlite3.Error:
         return []

@@ -13,8 +13,10 @@ from backend.http.handlers import (
     handle_get_project_logs,
     handle_get_stats,
     handle_post_alerts_config,
+    handle_post_alerts_notify,
     handle_post_alerts_test,
     handle_post_backlight,
+    handle_post_monitor_cebraspe,
     handle_post_power,
     handle_post_project_action,
     handle_post_screen,
@@ -28,10 +30,12 @@ ROUTES: tuple[tuple[str, re.Pattern[str], RouteHandler], ...] = (
     ("GET", re.compile(r"^/api/history$"), handle_get_history),
     ("GET", re.compile(r"^/api/projects/([^/]+)/logs$"), handle_get_project_logs),
     ("POST", re.compile(r"^/api/projects/([^/]+)/(start|stop)$"), handle_post_project_action),
+    ("POST", re.compile(r"^/api/monitors/cebraspe/(start|stop)$"), handle_post_monitor_cebraspe),
     ("POST", re.compile(r"^/api/screen/(on|off)$"), handle_post_screen),
     ("POST", re.compile(r"^/api/backlight/([^/]+)$"), handle_post_backlight),
     ("POST", re.compile(r"^/api/alerts/config$"), handle_post_alerts_config),
     ("POST", re.compile(r"^/api/alerts/test$"), handle_post_alerts_test),
+    ("POST", re.compile(r"^/api/alerts/notify$"), handle_post_alerts_notify),
     ("POST", re.compile(r"^/api/power/(reboot|shutdown)$"), handle_post_power),
 )
 
@@ -113,7 +117,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             if length > 0:
                 body_bytes = self.rfile.read(length)
 
-        ctx = RequestContext(path=parsed.path, query=parsed.query, body_bytes=body_bytes)
+        client_ip = self.client_address[0] if self.client_address else ""
+        ctx = RequestContext(
+            path=parsed.path,
+            query=parsed.query,
+            body_bytes=body_bytes,
+            client_ip=client_ip,
+        )
         try:
             code, payload = handler(ctx, params)
         except Exception as exc:

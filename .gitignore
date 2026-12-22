@@ -1,8 +1,10 @@
 telegram.json
 projects.json
+ewelink.json
 metrics.db
 *.db
 *.log
 .env
 __pycache__/
 *.pyc
+.idea/
