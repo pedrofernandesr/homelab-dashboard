@@ -273,7 +273,11 @@ def _download_worker(byte_limit: int, duration_sec: float, timeout: float) -> tu
         conn.request(
             "GET",
             f"/__down?bytes={byte_limit}",
-            headers={"User-Agent": "curl/8.5.0"},
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "*/*",
+                "Referer": "https://speed.cloudflare.com/",
+            },
         )
         resp = conn.getresponse()
         if resp.status >= 400:
@@ -344,8 +348,8 @@ def measure_internet_speed(
     errors: list[str] = []
 
     dl_limit = max(100_000, int(download_bytes))
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        dl_results = list(pool.map(lambda _: _download_worker(dl_limit, 5.0, timeout), range(4)))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        dl_results = list(pool.map(lambda _: _download_worker(dl_limit, 5.0, timeout), range(2)))
     dl_rates = [(b * 8.0) / (el * 1_000_000.0) for b, el, err in dl_results if b > 0 and el > 0]
     if dl_rates:
         dl_mbps = round(sum(dl_rates), 2)
