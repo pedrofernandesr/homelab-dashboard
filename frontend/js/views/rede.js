@@ -60,6 +60,7 @@ export const redeView = {
   _filter: "all",
   _query: "",
   _lastData: null,
+  _lastDevicesHtml: "",
   _editingMac: null,
 
   unmount() {
@@ -80,6 +81,7 @@ export const redeView = {
     this._filter = "all";
     this._query = "";
     this._lastData = null;
+    this._lastDevicesHtml = "";
     this._editingMac = null;
 
     container.innerHTML = `
@@ -364,40 +366,31 @@ export const redeView = {
     }
 
     if (filtered.length === 0) {
-      slot.innerHTML = `
+      const emptyHtml = `
         <div class="empty-state">
           ${iconSvg("wifi", 26)}
           <div class="empty-title">Nenhum dispositivo encontrado</div>
           <div class="empty-desc">Execute uma varredura ou ajuste os filtros para visualizar dispositivos da rede.</div>
         </div>
       `;
+      if (this._lastDevicesHtml !== emptyHtml) {
+        this._lastDevicesHtml = emptyHtml;
+        slot.innerHTML = emptyHtml;
+      }
       return;
     }
 
-    slot.innerHTML = `
-      <div class="table-scroll">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Dispositivo</th>
-              <th>IP / MAC</th>
-              <th>Status</th>
-              <th>Visto</th>
-              <th style="text-align:right">Acao</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${filtered
-              .map((d) => {
-                const name = d.nickname || d.vendor || "Sem identificacao";
-                const subVendor = d.nickname && d.vendor ? d.vendor : "";
-                const statusBadge = d.online
-                  ? `<span class="badge badge-ok"><span class="dot dot-ok"></span><span>Online</span></span>`
-                  : `<span class="badge badge-neutral"><span class="dot"></span><span>Offline</span></span>`;
-                const trustBadge = d.known
-                  ? `<span class="badge badge-info" style="margin-left:4px">Conhecido</span>`
-                  : `<span class="badge badge-warn" style="margin-left:4px">Desconhecido</span>`;
-                return `
+    const rowsHtml = filtered
+      .map((d) => {
+        const name = d.nickname || d.vendor || "Sem identificacao";
+        const subVendor = d.nickname && d.vendor ? d.vendor : "";
+        const statusBadge = d.online
+          ? `<span class="badge badge-ok"><span class="dot dot-ok"></span><span>Online</span></span>`
+          : `<span class="badge badge-neutral"><span class="dot"></span><span>Offline</span></span>`;
+        const trustBadge = d.known
+          ? ""
+          : `<span class="badge badge-warn" style="margin-left:4px">Desconhecido</span>`;
+        return `
                   <tr style="height:56px">
                     <td title="${escapeHtml(name)}">
                       <div class="truncate" style="font-weight:550">${escapeHtml(name)}</div>
@@ -425,12 +418,52 @@ export const redeView = {
                     </td>
                   </tr>
                 `;
-              })
-              .join("")}
+      })
+      .join("");
+
+    const nextHtml = `
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Dispositivo</th>
+              <th>IP / MAC</th>
+              <th>Status</th>
+              <th>Visto</th>
+              <th style="text-align:right">Acao</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
           </tbody>
         </table>
       </div>
     `;
+
+    if (this._lastDevicesHtml === nextHtml) {
+      return;
+    }
+
+    const prevScrollX = window.scrollX;
+    const prevScrollY = window.scrollY;
+    const prevTableScroll = slot.querySelector(".table-scroll");
+    const prevTableLeft = prevTableScroll ? prevTableScroll.scrollLeft : 0;
+    const prevHeight = slot.offsetHeight;
+    if (prevHeight > 0) {
+      slot.style.minHeight = `${prevHeight}px`;
+    }
+
+    this._lastDevicesHtml = nextHtml;
+    slot.innerHTML = nextHtml;
+
+    const nextTableScroll = slot.querySelector(".table-scroll");
+    if (nextTableScroll && prevTableLeft > 0) {
+      nextTableScroll.scrollLeft = prevTableLeft;
+    }
+    slot.style.minHeight = "";
+    if (window.scrollY !== prevScrollY || window.scrollX !== prevScrollX) {
+      window.scrollTo({ left: prevScrollX, top: prevScrollY, behavior: "auto" });
+    }
   },
 
   _renderOutages(container, outages) {
