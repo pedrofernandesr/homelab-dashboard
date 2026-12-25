@@ -269,8 +269,8 @@ def format_duration(seconds: int | None) -> str:
 
 
 def measure_internet_speed(
-    download_bytes: int = 15_000_000,
-    upload_bytes: int = 4_000_000,
+    download_bytes: int = 8_000_000,
+    upload_bytes: int = 3_000_000,
     timeout: float = 12.0,
 ) -> dict:
     """Measure download, upload (Mbps) and ping (ms) via Cloudflare Speed Test endpoints."""
@@ -290,7 +290,7 @@ def measure_internet_speed(
 
     dl_req = Request(
         f"https://speed.cloudflare.com/__down?bytes={max(100_000, int(download_bytes))}",
-        headers={"User-Agent": "HomeLabDashboard/2.0"},
+        headers={"User-Agent": "curl/8.5.0"},
         method="GET",
     )
     try:
@@ -315,7 +315,7 @@ def measure_internet_speed(
         "https://speed.cloudflare.com/__up",
         data=payload,
         headers={
-            "User-Agent": "HomeLabDashboard/2.0",
+            "User-Agent": "curl/8.5.0",
             "Content-Type": "application/octet-stream",
         },
         method="POST",
@@ -334,7 +334,7 @@ def measure_internet_speed(
         "upload_mbps": ul_mbps,
         "ping_ms": ping_ms,
         "server": "Cloudflare",
-        "error": "; ".join(errors)[:200] if (dl_mbps is None and ul_mbps is None) else "",
+        "error": "; ".join(errors)[:200],
     }
 
 
