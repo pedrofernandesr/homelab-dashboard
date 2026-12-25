@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import json
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -14,11 +15,13 @@ import uuid
 from backend.config import BASE_DIR
 
 EWELINK_CFG_PATH = BASE_DIR / "ewelink.json"
+_WAKE_COOLDOWN_SEC = 30.0
 
 _plug_lock = threading.Lock()
 _plug_cache: dict | None = None
 _plug_cache_ts: float = 0.0
 _plug_addr: tuple[str, int] | None = None
+_last_wake_ts: float = 0.0
 
 
 def load_ewelink_cfg() -> dict | None:
@@ -38,6 +41,97 @@ def _to_float(val) -> float | None:
         return None
 
 
+def _browse_ewelink_mdns() -> str:
+    """Query local mDNS for _ewelink._tcp announcements."""
+    try:
+        res = subprocess.run(
+            ["avahi-browse", "-rt", "_ewelink._tcp"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=4,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return ""
+        return res.stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _resolve_plug_addr(cfg: dict) -> tuple[str, int] | None:
+    """Resolve plug LAN address from cache, config, or online devices listening on port 8081."""
+    global _plug_addr
+    with _plug_lock:
+        if _plug_addr is not None:
+            return _plug_addr
+
+    cfg_ip = str(cfg.get("ip", "")).strip()
+    if cfg_ip:
+        try:
+            cfg_port = int(cfg.get("port", 8081))
+        except (TypeError, ValueError):
+            cfg_port = 8081
+        addr = (cfg_ip, cfg_port)
+        with _plug_lock:
+            _plug_addr = addr
+        return addr
+
+    try:
+        from backend.db import list_network_devices
+
+        devices = list_network_devices()
+    except Exception:
+        return None
+
+    for dev in devices:
+        if not dev.get("online"):
+            continue
+        ip = str(dev.get("ip", "")).strip()
+        if not ip:
+            continue
+        try:
+            with socket.create_connection((ip, 8081), timeout=0.4):
+                addr = (ip, 8081)
+                with _plug_lock:
+                    _plug_addr = addr
+                return addr
+        except OSError:
+            continue
+    return None
+
+
+def _wake_ewelink_mdns(cfg: dict) -> bool:
+    """Send POST /zeroconf/info to wake up eWeLink mDNS broadcasting, with cooldown."""
+    global _last_wake_ts
+    now = time.monotonic()
+    with _plug_lock:
+        if _last_wake_ts > 0.0 and (now - _last_wake_ts) < _WAKE_COOLDOWN_SEC:
+            return False
+        _last_wake_ts = now
+
+    addr = _resolve_plug_addr(cfg)
+    if not addr:
+        return False
+
+    host, port = addr
+    body = json.dumps(
+        {"deviceid": str(cfg.get("device_id", "")).strip(), "data": {}}
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://{host}:{port}/zeroconf/info",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            resp.read(1024)
+        return True
+    except OSError:
+        return False
+
+
 def read_ewelink_plug() -> dict | None:
     """Read real-time watts, voltage, current, and daily kWh from local eWeLink mDNS."""
     global _plug_cache, _plug_cache_ts
@@ -53,22 +147,12 @@ def read_ewelink_plug() -> dict | None:
     device_key = str(cfg["device_key"]).strip()
     target_id = str(cfg.get("device_id", "")).strip()
 
-    try:
-        res = subprocess.run(
-            ["avahi-browse", "-rt", "_ewelink._tcp"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=4,
-        )
-        if res.returncode != 0 or not res.stdout.strip():
-            return None
-        out = res.stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-    if target_id and target_id not in out:
+    out = _browse_ewelink_mdns()
+    if not out or (target_id and target_id not in out):
+        if _wake_ewelink_mdns(cfg):
+            time.sleep(0.6)
+            out = _browse_ewelink_mdns()
+    if not out or (target_id and target_id not in out):
         return None
 
     addr_match = re.search(r"address = \[([^\]]+)\]", out)
