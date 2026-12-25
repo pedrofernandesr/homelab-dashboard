@@ -1,5 +1,6 @@
 """Background daemon workers: metrics_collector, alerts_monitor, telegram_command_poller, screen_watcher."""
 
+from datetime import datetime
 from urllib.request import urlopen
 import json
 import shutil
@@ -220,10 +221,12 @@ def idle_hibernator(stop_event: threading.Event | None = None) -> None:
 
 
 def network_monitor_worker(stop_event: threading.Event | None = None) -> None:
-    """Check internet reachability every 30s and scan LAN devices every 60s."""
+    """Check internet every 30s, scan LAN every 60s, and run speed test on top of each hour."""
     ev = stop_event or _stop_event
     init_db()
     tick = 0
+    now_dt = datetime.now()
+    last_speed_hour = (now_dt.year, now_dt.month, now_dt.day, now_dt.hour)
     while not ev.is_set():
         try:
             home_network_monitor.check_internet()
@@ -234,7 +237,10 @@ def network_monitor_worker(stop_event: threading.Event | None = None) -> None:
                 home_network_monitor.scan_lan(run_sweep=True)
             except Exception:
                 pass
-        if tick % 120 == 4:
+        cur_dt = datetime.now()
+        cur_hour_key = (cur_dt.year, cur_dt.month, cur_dt.day, cur_dt.hour)
+        if cur_hour_key != last_speed_hour:
+            last_speed_hour = cur_hour_key
             try:
                 home_network_monitor.run_speed_test()
             except Exception:
