@@ -19,6 +19,8 @@ Nenhum valor sensivel real (`bot_token`, `chat_id`, IPs internos reais ou caminh
 | `GET` | `/api/network` | Dispositivos descobertos na LAN, resumo online/offline e historico de quedas de internet |
 | `POST` | `/api/network/scan` | Dispara uma varredura imediata ARP + ping sweep na LAN |
 | `POST` | `/api/network/devices/<mac>` | Atualiza apelido (`nickname`) e flag `known` de um dispositivo |
+| `GET` | `/api/network/router-logs` | Lista logs syslog UDP recebidos do roteador e o status do receptor (`limit`, `severity`, `q`) |
+| `POST` | `/api/network/router-logs/clear` | Limpa todos os registros da tabela `router_logs` |
 | `POST` | `/api/monitors/cebraspe/start` | Ativa o servico `systemd --user cebraspe-monitor.service` |
 | `POST` | `/api/monitors/cebraspe/stop` | Desativa o servico `systemd --user cebraspe-monitor.service` |
 | `POST` | `/api/screen/on` | Liga o display via DPMS (`xset dpms force on`) e registra evento |
@@ -371,7 +373,7 @@ Ativa ou desativa o servico `systemd --user cebraspe-monitor.service` (sem `shel
 
 ## Workers de Background
 
-O processo principal inicializa seis threads `daemon=True`:
+O processo principal inicializa sete threads `daemon=True`:
 
 1. `metrics_collector`: coleta CPU, RAM, temperatura principal e Watts do pacote RAPL a cada 30s, grava em `metrics` e remove registros com mais de 24h.
 2. `alerts_monitor`: verifica a cada 30s notificacao de boot, temperatura acima de 75 C, uso da particao `/` acima de 85% e parada inesperada de containers Docker em execucao (ignorando paradas intencionais e auto-hibernacoes).
@@ -379,6 +381,7 @@ O processo principal inicializa seis threads `daemon=True`:
 4. `screen_watcher`: monitora `xset q` a cada 5s para registrar transicoes automaticas de estado da tela na tabela `screen_events` (mantendo os ultimos 200 eventos).
 5. `idle_hibernator`: reconcilia os micro-proxies HTTP reversos (`proxy_port`, faixa `4000+`) e executa `docker compose stop` em projetos com `on_demand: true` que excedam `idle_minutes` sem acesso (nunca desliga `adguard` ou `filebrowser`).
 6. `network_monitor`: verifica a internet externa com retry a cada 30s (registrando quedas em `internet_outages`) e varre dispositivos na LAN via ARP/ping sweep a cada 60s (registrando em `network_devices` e alertando MACs novos via Telegram).
+7. `syslog_receiver`: escuta datagramas syslog UDP na porta `SYSLOG_PORT` (padrao `5140`, aceitando apenas `127.0.0.1` e `192.168.1.0/24`), persiste em `router_logs` (retencao de 1000 registros) e dispara alertas com cooldown de 60s por categoria.
 
 ---
 

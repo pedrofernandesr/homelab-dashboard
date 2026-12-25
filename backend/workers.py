@@ -20,6 +20,7 @@ from backend.db import init_db, insert_metric_point, insert_system_event
 from backend.projects import read_docker_containers
 from backend.network_monitor import home_network_monitor
 from backend.screen import check_and_log_auto_transition, read_screen_state
+from backend.syslog_receiver import syslog_receiver
 from backend.telegram_bot import handle_telegram_command, send_telegram_msg
 from backend.wake_on_demand import is_expected_stop, wake_manager
 
@@ -250,6 +251,13 @@ def network_monitor_worker(stop_event: threading.Event | None = None) -> None:
             break
 
 
+def syslog_receiver_worker(stop_event: threading.Event | None = None) -> None:
+    """Listen for router UDP syslog packets on SYSLOG_PORT until stop_event is set."""
+    ev = stop_event or _stop_event
+    init_db()
+    syslog_receiver.serve(ev)
+
+
 def start_workers() -> list[threading.Thread]:
     """Start daemon background threads if not already running."""
     _stop_event.clear()
@@ -260,6 +268,7 @@ def start_workers() -> list[threading.Thread]:
         ("screen_watcher", screen_watcher),
         ("idle_hibernator", idle_hibernator),
         ("network_monitor", network_monitor_worker),
+        ("syslog_receiver", syslog_receiver_worker),
     )
     started: list[threading.Thread] = []
     for name, fn in targets:

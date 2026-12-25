@@ -12,6 +12,7 @@ from backend.http.handlers import (
     handle_get_history,
     handle_get_network_monitor,
     handle_get_project_logs,
+    handle_get_router_logs,
     handle_get_stats,
     handle_post_alerts_config,
     handle_post_alerts_notify,
@@ -24,6 +25,7 @@ from backend.http.handlers import (
     handle_post_power,
     handle_post_project_action,
     handle_post_project_wake_config,
+    handle_post_router_logs_clear,
     handle_post_screen,
 )
 from backend.http.static import resolve_static_file
@@ -37,6 +39,8 @@ ROUTES: tuple[tuple[str, re.Pattern[str], RouteHandler], ...] = (
     ("POST", re.compile(r"^/api/network/scan$"), handle_post_network_scan),
     ("POST", re.compile(r"^/api/network/speedtest$"), handle_post_network_speedtest),
     ("POST", re.compile(r"^/api/network/devices/([^/]+)$"), handle_post_network_device),
+    ("GET", re.compile(r"^/api/network/router-logs$"), handle_get_router_logs),
+    ("POST", re.compile(r"^/api/network/router-logs/clear$"), handle_post_router_logs_clear),
     ("GET", re.compile(r"^/api/projects/([^/]+)/logs$"), handle_get_project_logs),
     ("POST", re.compile(r"^/api/projects/([^/]+)/(start|stop)$"), handle_post_project_action),
     ("POST", re.compile(r"^/api/projects/([^/]+)/wake-config$"), handle_post_project_wake_config),

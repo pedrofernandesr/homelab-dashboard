@@ -13,6 +13,8 @@ TELEGRAM_CFG_PATH = BASE_DIR / "telegram.json"
 PROJECTS_CFG_PATH = BASE_DIR / "projects.json"
 PORT = int(os.environ.get("HOMELAB_PORT", "8080"))
 HOST = os.environ.get("HOMELAB_HOST", "0.0.0.0")
+SYSLOG_HOST = os.environ.get("SYSLOG_HOST", "0.0.0.0")
+SYSLOG_PORT = int(os.environ.get("SYSLOG_PORT", "5140"))
 
 _projects_lock = threading.Lock()
 _projects_cache: dict = {}

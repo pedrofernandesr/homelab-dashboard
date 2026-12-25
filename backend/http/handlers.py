@@ -26,7 +26,9 @@ from backend.collectors import (
 from backend.collectors.ewelink import schedule_plug_off
 from backend.config import load_telegram_cfg, save_telegram_cfg
 from backend.db import (
+    clear_router_logs,
     insert_system_event,
+    list_router_logs,
     read_history,
     read_screen_events,
     read_system_events,
@@ -34,6 +36,7 @@ from backend.db import (
 )
 from backend.monitors import control_cebraspe_monitor, read_monitors
 from backend.network_monitor import home_network_monitor, normalize_mac
+from backend.syslog_receiver import syslog_receiver
 from backend.projects import (
     control_project,
     read_docker_containers,
@@ -293,6 +296,31 @@ def handle_post_network_speedtest(_ctx: RequestContext, _params: tuple[str, ...]
     """POST /api/network/speedtest - run an immediate internet speed test."""
     snapshot = home_network_monitor.run_speed_test()
     return 200, {"ok": True, **snapshot}
+
+
+def handle_get_router_logs(ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """GET /api/network/router-logs?limit=100&severity=&q= - router UDP syslog entries."""
+    qs = parse_qs(ctx.query)
+    raw_limit = qs.get("limit", ["100"])[0]
+    try:
+        limit = int(raw_limit)
+    except ValueError:
+        limit = 100
+    severity = qs.get("severity", [""])[0]
+    q = qs.get("q", [""])[0]
+    return 200, {
+        "ok": True,
+        "receiver": syslog_receiver.get_status(),
+        "logs": list_router_logs(limit=limit, severity=severity, query=q),
+    }
+
+
+def handle_post_router_logs_clear(
+    _ctx: RequestContext, _params: tuple[str, ...]
+) -> tuple[int, dict]:
+    """POST /api/network/router-logs/clear - delete all stored router syslog entries."""
+    removed = clear_router_logs()
+    return 200, {"ok": True, "removed": removed}
 
 
 def handle_post_network_device(ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:

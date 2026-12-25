@@ -55,6 +55,16 @@ function initDialogFallback(dialog) {
   });
 }
 
+function routerSeverityMeta(sev) {
+  const s = String(sev || "info").toLowerCase();
+  if (s === "crit") return { cls: "badge-danger", label: "CRIT" };
+  if (s === "err") return { cls: "badge-danger", label: "ERR" };
+  if (s === "warn") return { cls: "badge-warn", label: "WARN" };
+  if (s === "notice") return { cls: "badge-info", label: "NOTICE" };
+  if (s === "debug") return { cls: "badge-neutral", label: "DEBUG" };
+  return { cls: "badge-neutral", label: "INFO" };
+}
+
 export const redeView = {
   _abortCtrl: null,
   _filter: "all",
@@ -62,8 +72,17 @@ export const redeView = {
   _lastData: null,
   _lastDevicesHtml: "",
   _editingMac: null,
+  _logSeverity: "",
+  _logQuery: "",
+  _logSearchTimer: null,
+  _lastRouterLogsHtml: "",
+  _routerLogsInFlight: false,
 
   unmount() {
+    if (this._logSearchTimer) {
+      window.clearTimeout(this._logSearchTimer);
+      this._logSearchTimer = null;
+    }
     if (this._abortCtrl) {
       this._abortCtrl.abort();
       this._abortCtrl = null;
@@ -83,6 +102,10 @@ export const redeView = {
     this._lastData = null;
     this._lastDevicesHtml = "";
     this._editingMac = null;
+    this._logSeverity = "";
+    this._logQuery = "";
+    this._lastRouterLogsHtml = "";
+    this._routerLogsInFlight = false;
 
     container.innerHTML = `
       <div class="page-header">
@@ -210,6 +233,46 @@ export const redeView = {
         </section>
       </div>
 
+      <div class="bento-grid stagger-grid" style="margin-top:16px">
+        <section class="card span-12" aria-label="Logs do Roteador">
+          <div class="card-head">
+            <div>
+              <div class="section-label">Syslog UDP</div>
+              <h2 class="card-title" id="netRouterLogTitle">Logs do Roteador (Syslog UDP :5140)</h2>
+            </div>
+            <span class="badge badge-neutral" id="netSyslogBadge">
+              <span class="dot"></span>
+              <span>Verificando...</span>
+            </span>
+          </div>
+          <div class="net-toolbar">
+            <div class="input-icon-wrap net-search-wrap">
+              ${iconSvg("search", 15)}
+              <label for="netRouterLogSearch" class="sr-only">Buscar nos logs do roteador</label>
+              <input
+                id="netRouterLogSearch"
+                type="search"
+                class="input"
+                placeholder="Buscar por tag, mensagem ou IP..."
+                autocomplete="off"
+              />
+            </div>
+            <div class="segmented" role="group" aria-label="Filtrar severidade dos logs">
+              <button type="button" class="seg-btn active" data-log-sev="">Todos</button>
+              <button type="button" class="seg-btn" data-log-sev="errors">Erros</button>
+              <button type="button" class="seg-btn" data-log-sev="warnings">Avisos</button>
+              <button type="button" class="seg-btn" data-log-sev="info_group">Info</button>
+            </div>
+            <button type="button" class="btn btn-secondary" id="netRouterLogClearBtn">
+              <span>Limpar</span>
+            </button>
+          </div>
+          <div id="netRouterLogsSlot">
+            <div class="skeleton sk-box"></div>
+          </div>
+        </section>
+      </div>
+
       <dialog id="netDeviceDialog" class="net-dialog" closedby="any" aria-labelledby="netDeviceDialogTitle">
         <div class="net-dialog-head">
           <h1 id="netDeviceDialogTitle" class="net-dialog-title">Editar dispositivo</h1>
@@ -330,9 +393,61 @@ export const redeView = {
       );
     }
 
+    const logSearchInput = container.querySelector("#netRouterLogSearch");
+    if (logSearchInput) {
+      logSearchInput.addEventListener(
+        "input",
+        () => {
+          this._logQuery = logSearchInput.value;
+          if (this._logSearchTimer) window.clearTimeout(this._logSearchTimer);
+          this._logSearchTimer = window.setTimeout(() => {
+            this._fetchRouterLogs(container);
+          }, 200);
+        },
+        { signal }
+      );
+    }
+
+    const clearLogsBtn = container.querySelector("#netRouterLogClearBtn");
+    if (clearLogsBtn) {
+      clearLogsBtn.addEventListener(
+        "click",
+        async () => {
+          await withButtonLoading(clearLogsBtn, "Limpando...", async () => {
+            try {
+              await api.clearRouterLogs();
+              showToast({
+                type: "ok",
+                title: "Logs limpos",
+                message: "Historico de logs do roteador removido.",
+              });
+              await this._fetchRouterLogs(container);
+            } catch (err) {
+              showToast({
+                type: "danger",
+                title: "Falha ao limpar logs",
+                message: err.message,
+              });
+            }
+          });
+        },
+        { signal }
+      );
+    }
+
     container.addEventListener(
       "click",
       (ev) => {
+        const logSevBtn = ev.target.closest("[data-log-sev]");
+        if (logSevBtn) {
+          this._logSeverity = logSevBtn.getAttribute("data-log-sev") || "";
+          container.querySelectorAll("[data-log-sev]").forEach((btn) => {
+            btn.classList.toggle("active", btn === logSevBtn);
+          });
+          this._fetchRouterLogs(container);
+          return;
+        }
+
         const filterBtn = ev.target.closest("[data-net-filter]");
         if (filterBtn) {
           this._filter = filterBtn.getAttribute("data-net-filter") || "all";
@@ -392,6 +507,136 @@ export const redeView = {
         { signal }
       );
     }
+
+    this._fetchRouterLogs(container);
+  },
+
+  async _fetchRouterLogs(container) {
+    if (this._routerLogsInFlight || !this._abortCtrl) return;
+    this._routerLogsInFlight = true;
+    try {
+      const data = await api.getRouterLogs({
+        limit: 100,
+        severity: this._logSeverity,
+        q: this._logQuery.trim(),
+      });
+      if (!this._abortCtrl) return;
+      this._renderRouterLogs(container, data);
+    } catch (err) {
+      if (!this._abortCtrl) return;
+      const slot = container.querySelector("#netRouterLogsSlot");
+      if (slot && !slot.querySelector(".table-scroll")) {
+        slot.innerHTML = `
+          <div class="empty-state">
+            ${iconSvg("alert-circle", 26)}
+            <div class="empty-title">Erro ao carregar logs do roteador</div>
+            <div class="empty-desc">${escapeHtml(err.message)}</div>
+          </div>
+        `;
+      }
+    } finally {
+      this._routerLogsInFlight = false;
+    }
+  },
+
+  _renderRouterLogs(container, data) {
+    const badge = container.querySelector("#netSyslogBadge");
+    const title = container.querySelector("#netRouterLogTitle");
+    const slot = container.querySelector("#netRouterLogsSlot");
+    if (!slot) return;
+
+    const recv = data && data.receiver ? data.receiver : {};
+    const port = recv.port || 5140;
+    const count = Number(recv.received_count || 0);
+    if (title) {
+      title.textContent = `Logs do Roteador (Syslog UDP :${port})`;
+    }
+    if (badge) {
+      if (recv.listening) {
+        badge.className = "badge badge-ok";
+        badge.innerHTML = `<span class="dot dot-ok"></span><span class="mono">Escutando :${escapeHtml(port)} (${count})</span>`;
+      } else {
+        badge.className = "badge badge-warn";
+        badge.innerHTML = `<span class="dot dot-warn"></span><span>Inativo</span>`;
+      }
+    }
+
+    const logs = Array.isArray(data && data.logs) ? data.logs : [];
+    const hasFilter = Boolean(this._logSeverity || this._logQuery.trim());
+
+    if (logs.length === 0) {
+      const emptyHtml = hasFilter
+        ? `
+          <div class="empty-state">
+            ${iconSvg("search", 26)}
+            <div class="empty-title">Nenhum log corresponde ao filtro</div>
+            <div class="empty-desc">Ajuste a busca ou o filtro de severidade para visualizar outros registros.</div>
+          </div>
+        `
+        : `
+          <div class="empty-state">
+            ${iconSvg("terminal", 26)}
+            <div class="empty-title">Aguardando logs do roteador</div>
+            <div class="empty-desc">Ative em "Admin &gt; Log do sistema" no roteador (Modo Remote/Both -&gt; 192.168.1.107:${escapeHtml(port)}).</div>
+          </div>
+        `;
+      if (this._lastRouterLogsHtml !== emptyHtml) {
+        this._lastRouterLogsHtml = emptyHtml;
+        slot.innerHTML = emptyHtml;
+      }
+      return;
+    }
+
+    const rowsHtml = logs
+      .map((entry) => {
+        const sm = routerSeverityMeta(entry.severity);
+        return `
+          <tr>
+            <td class="mono" style="white-space:nowrap">${escapeHtml(fmtDateTime(entry.ts))}</td>
+            <td><span class="badge ${sm.cls}">${sm.label}</span></td>
+            <td class="mono" title="${escapeHtml(entry.tag)}">${escapeHtml(entry.tag)}</td>
+            <td class="mono" style="white-space:normal;max-width:460px;word-break:break-word">${escapeHtml(entry.message)}</td>
+            <td class="mono" style="color:var(--text-muted);white-space:nowrap">${escapeHtml(entry.source_ip)}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    if (this._lastRouterLogsHtml === rowsHtml && slot.querySelector(".table-scroll tbody")) {
+      return;
+    }
+
+    const existingScroll = slot.querySelector(".table-scroll");
+    const existingTbody = existingScroll ? existingScroll.querySelector("tbody") : null;
+    if (existingScroll && existingTbody) {
+      const prevTop = existingScroll.scrollTop;
+      const prevLeft = existingScroll.scrollLeft;
+      this._lastRouterLogsHtml = rowsHtml;
+      existingTbody.innerHTML = rowsHtml;
+      existingScroll.scrollTop = prevTop;
+      existingScroll.scrollLeft = prevLeft;
+      return;
+    }
+
+    this._lastRouterLogsHtml = rowsHtml;
+    slot.innerHTML = `
+      <div class="table-scroll" style="max-height:320px">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Data / Hora</th>
+              <th>Nivel</th>
+              <th>Tag</th>
+              <th>Mensagem</th>
+              <th>Origem</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+    `;
   },
 
   _renderDevices(container, devices) {
@@ -689,6 +934,9 @@ export const redeView = {
     const dialog = container.querySelector("#netDeviceDialog");
     if (dialog && dialog.open) {
       return;
+    }
+    if (topic === "network") {
+      this._fetchRouterLogs(container);
     }
     if (state.networkData) {
       this._lastData = state.networkData;

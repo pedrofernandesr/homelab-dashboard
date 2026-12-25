@@ -88,6 +88,21 @@ export const api = {
       json: payload,
       timeoutMs: 10000,
     }),
+  getRouterLogs: ({ limit = 100, severity = "", q = "" } = {}) => {
+    const params = new URLSearchParams();
+    params.set("limit", String(limit));
+    if (severity) params.set("severity", severity);
+    if (q) params.set("q", q);
+    return request(`/api/network/router-logs?${params.toString()}`, {
+      timeoutMs: 8000,
+      retries: 0,
+    });
+  },
+  clearRouterLogs: () =>
+    request("/api/network/router-logs/clear", {
+      method: "POST",
+      timeoutMs: 10000,
+    }),
   getProjectLogs: (id) =>
     request(`/api/projects/${encodeURIComponent(id)}/logs`, { timeoutMs: 12000, retries: 0 }),
   controlProject: (id, action) =>

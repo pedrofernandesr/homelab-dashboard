@@ -94,6 +94,21 @@ def init_db() -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS router_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts INTEGER NOT NULL,
+                    source_ip TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    tag TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_router_logs_sev_id ON router_logs(severity, id DESC)"
+            )
     except sqlite3.Error:
         pass
 
@@ -497,3 +512,107 @@ def list_speed_tests(limit: int = 40) -> list[dict]:
         ]
     except sqlite3.Error:
         return []
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def insert_router_log(
+    source_ip: str,
+    severity: str,
+    tag: str,
+    message: str,
+    ts: int | None = None,
+    keep: int = 1000,
+) -> dict:
+    """Insert a router syslog entry and retain only the latest `keep` records."""
+    now = int(time.time()) if ts is None else int(ts)
+    clean_ip = str(source_ip or "")[:64]
+    clean_sev = str(severity or "info").lower()[:16]
+    clean_tag = str(tag or "router")[:64]
+    clean_msg = str(message or "")[:2000]
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO router_logs (ts, source_ip, severity, tag, message) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (now, clean_ip, clean_sev, clean_tag, clean_msg),
+        )
+        conn.execute(
+            "DELETE FROM router_logs WHERE id NOT IN ("
+            "SELECT id FROM router_logs ORDER BY id DESC LIMIT ?"
+            ")",
+            (max(1, int(keep)),),
+        )
+        row_id = int(cur.lastrowid or 0)
+    return {
+        "id": row_id,
+        "ts": now,
+        "source_ip": clean_ip,
+        "severity": clean_sev,
+        "tag": clean_tag,
+        "message": clean_msg,
+    }
+
+
+def list_router_logs(
+    limit: int = 100,
+    severity: str = "",
+    query: str = "",
+) -> list[dict]:
+    """List router syslog entries with optional severity group/exact filter and text search."""
+    clamped_limit = max(1, min(500, int(limit)))
+    clauses: list[str] = []
+    params: list = []
+
+    sev = str(severity or "").strip().lower()
+    if sev == "errors":
+        clauses.append("severity IN ('crit', 'err')")
+    elif sev == "warnings":
+        clauses.append("severity = 'warn'")
+    elif sev == "info_group":
+        clauses.append("severity IN ('notice', 'info', 'debug')")
+    elif sev in ("crit", "err", "warn", "notice", "info", "debug"):
+        clauses.append("severity = ?")
+        params.append(sev)
+
+    term = str(query or "").strip().lower()
+    if term:
+        like = f"%{_escape_like(term)}%"
+        clauses.append(
+            "(lower(tag) LIKE ? ESCAPE '\\' "
+            "OR lower(message) LIKE ? ESCAPE '\\' "
+            "OR lower(source_ip) LIKE ? ESCAPE '\\')"
+        )
+        params.extend([like, like, like])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = (
+        f"SELECT id, ts, source_ip, severity, tag, message "
+        f"FROM router_logs {where_sql} ORDER BY id DESC LIMIT ?"
+    )
+    params.append(clamped_limit)
+
+    try:
+        with _connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [
+            {
+                "id": int(r[0]),
+                "ts": int(r[1]),
+                "source_ip": r[2] or "",
+                "severity": r[3] or "info",
+                "tag": r[4] or "",
+                "message": r[5] or "",
+            }
+            for r in rows
+        ]
+    except sqlite3.Error:
+        return []
+
+
+def clear_router_logs() -> int:
+    """Delete all stored router syslog entries and return deleted row count."""
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM router_logs")
+        return int(cur.rowcount or 0)
