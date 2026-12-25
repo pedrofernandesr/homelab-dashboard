@@ -1,15 +1,28 @@
 """SQLite persistence for historical metrics and screen state events."""
 
+from contextlib import contextmanager
 import sqlite3
 import time
+from typing import Iterator
 
 from backend.config import DB_PATH
+
+
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
+    """Open a SQLite connection, commit/rollback on exit, and always close it."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
     """Initialize required SQLite tables if they do not exist."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with _connect() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS metrics (
@@ -43,6 +56,31 @@ def init_db() -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS network_devices (
+                    mac TEXT PRIMARY KEY,
+                    ip TEXT NOT NULL,
+                    vendor TEXT NOT NULL DEFAULT '',
+                    nickname TEXT NOT NULL DEFAULT '',
+                    known INTEGER NOT NULL DEFAULT 0,
+                    online INTEGER NOT NULL DEFAULT 1,
+                    first_seen INTEGER NOT NULL,
+                    last_seen INTEGER NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS internet_outages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    started_at INTEGER NOT NULL,
+                    ended_at INTEGER,
+                    duration_sec INTEGER,
+                    detail TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
     except sqlite3.Error:
         pass
 
@@ -57,7 +95,7 @@ def insert_metric_point(
     """Insert a metric snapshot and prune records older than 24 hours."""
     now = int(time.time()) if ts is None else int(ts)
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with _connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO metrics (ts, cpu, ram, temp, watts) VALUES (?, ?, ?, ?, ?)",
                 (now, cpu, ram, temp, watts),
@@ -72,7 +110,7 @@ def read_history(hours: int) -> list[dict]:
     clamped_hours = max(1, min(24, int(hours)))
     cutoff = int(time.time()) - clamped_hours * 3600
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with _connect() as conn:
             rows = conn.execute(
                 "SELECT ts, cpu, ram, temp, watts FROM metrics WHERE ts >= ? ORDER BY ts ASC",
                 (cutoff,),
@@ -89,7 +127,7 @@ def insert_screen_event(state: str, source: str, ts: int | None = None) -> None:
     """Insert a display power transition and retain only the latest 200 events."""
     now = int(time.time()) if ts is None else int(ts)
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with _connect() as conn:
             conn.execute(
                 "INSERT INTO screen_events (ts, state, source) VALUES (?, ?, ?)",
                 (now, state, source),
@@ -106,7 +144,7 @@ def insert_screen_event(state: str, source: str, ts: int | None = None) -> None:
 def read_screen_events(limit: int = 20) -> list[dict]:
     """Return the most recent screen transition events."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with _connect() as conn:
             rows = conn.execute(
                 "SELECT ts, state, source FROM screen_events ORDER BY id DESC LIMIT ?",
                 (int(limit),),
@@ -122,7 +160,7 @@ def insert_system_event(
     """Insert a server or container lifecycle event and retain latest 300 entries."""
     now = int(time.time()) if ts is None else int(ts)
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with _connect() as conn:
             conn.execute(
                 "INSERT INTO system_events (ts, kind, level, target, detail) VALUES (?, ?, ?, ?, ?)",
                 (now, kind, level, target, detail),
@@ -139,13 +177,244 @@ def insert_system_event(
 def read_system_events(limit: int = 30) -> list[dict]:
     """Return the most recent server and container lifecycle events."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with _connect() as conn:
             rows = conn.execute(
                 "SELECT ts, kind, level, target, detail FROM system_events ORDER BY id DESC LIMIT ?",
                 (int(limit),),
             ).fetchall()
         return [
             {"ts": r[0], "kind": r[1], "level": r[2], "target": r[3], "detail": r[4]}
+            for r in rows
+        ]
+    except sqlite3.Error:
+        return []
+
+
+def _row_to_device(row: tuple) -> dict:
+    return {
+        "mac": row[0],
+        "ip": row[1],
+        "vendor": row[2] or "",
+        "nickname": row[3] or "",
+        "known": bool(row[4]),
+        "online": bool(row[5]),
+        "first_seen": int(row[6]),
+        "last_seen": int(row[7]),
+    }
+
+
+def count_network_devices() -> int:
+    """Return total number of cataloged LAN devices."""
+    try:
+        with _connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM network_devices").fetchone()
+            return int(row[0]) if row else 0
+    except sqlite3.Error:
+        return 0
+
+
+def upsert_network_device(
+    mac: str,
+    ip: str,
+    vendor: str = "",
+    online: bool = True,
+    ts: int | None = None,
+) -> tuple[bool, dict]:
+    """Insert or update a LAN device, preserving nickname, known flag, and first_seen."""
+    now = int(time.time()) if ts is None else int(ts)
+    online_int = 1 if online else 0
+    clean_vendor = (vendor or "").strip()
+    with _connect() as conn:
+        existing = conn.execute(
+            "SELECT mac, ip, vendor, nickname, known, online, first_seen, last_seen "
+            "FROM network_devices WHERE mac = ?",
+            (mac,),
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                "INSERT INTO network_devices "
+                "(mac, ip, vendor, nickname, known, online, first_seen, last_seen) "
+                "VALUES (?, ?, ?, '', 0, ?, ?, ?)",
+                (mac, ip, clean_vendor, online_int, now, now),
+            )
+            return True, {
+                "mac": mac,
+                "ip": ip,
+                "vendor": clean_vendor,
+                "nickname": "",
+                "known": False,
+                "online": bool(online_int),
+                "first_seen": now,
+                "last_seen": now,
+            }
+        final_vendor = clean_vendor if clean_vendor else (existing[2] or "")
+        conn.execute(
+            "UPDATE network_devices SET ip = ?, vendor = ?, online = ?, last_seen = ? WHERE mac = ?",
+            (ip, final_vendor, online_int, now, mac),
+        )
+        return False, {
+            "mac": mac,
+            "ip": ip,
+            "vendor": final_vendor,
+            "nickname": existing[3] or "",
+            "known": bool(existing[4]),
+            "online": bool(online_int),
+            "first_seen": int(existing[6]),
+            "last_seen": now,
+        }
+
+
+def mark_stale_devices_offline(
+    seen_macs: set[str],
+    offline_after_sec: int = 180,
+    now: int | None = None,
+) -> int:
+    """Mark online devices not seen recently as offline."""
+    cur = int(time.time()) if now is None else int(now)
+    cutoff = cur - max(1, int(offline_after_sec))
+    try:
+        with _connect() as conn:
+            if seen_macs:
+                placeholders = ",".join("?" for _ in seen_macs)
+                params: list = [cutoff, *sorted(seen_macs)]
+                cur_obj = conn.execute(
+                    f"UPDATE network_devices SET online = 0 "
+                    f"WHERE online = 1 AND last_seen <= ? AND mac NOT IN ({placeholders})",
+                    params,
+                )
+            else:
+                cur_obj = conn.execute(
+                    "UPDATE network_devices SET online = 0 WHERE online = 1 AND last_seen <= ?",
+                    (cutoff,),
+                )
+            return int(cur_obj.rowcount or 0)
+    except sqlite3.Error:
+        return 0
+
+
+def list_network_devices() -> list[dict]:
+    """List cataloged LAN devices ordered by online, known, and last_seen."""
+    try:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT mac, ip, vendor, nickname, known, online, first_seen, last_seen "
+                "FROM network_devices ORDER BY online DESC, known DESC, last_seen DESC"
+            ).fetchall()
+        return [_row_to_device(r) for r in rows]
+    except sqlite3.Error:
+        return []
+
+
+def get_network_device(mac: str) -> dict | None:
+    """Fetch a single LAN device by normalized MAC address."""
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT mac, ip, vendor, nickname, known, online, first_seen, last_seen "
+                "FROM network_devices WHERE mac = ?",
+                (mac,),
+            ).fetchone()
+        return _row_to_device(row) if row else None
+    except sqlite3.Error:
+        return None
+
+
+def update_network_device(
+    mac: str,
+    nickname: str | None = None,
+    known: bool | None = None,
+) -> dict | None:
+    """Update nickname and/or known flag for a cataloged LAN device."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT mac, ip, vendor, nickname, known, online, first_seen, last_seen "
+            "FROM network_devices WHERE mac = ?",
+            (mac,),
+        ).fetchone()
+        if row is None:
+            return None
+        new_nick = (nickname.strip()[:64] if isinstance(nickname, str) else (row[3] or ""))
+        new_known = (1 if known else 0) if known is not None else int(row[4])
+        conn.execute(
+            "UPDATE network_devices SET nickname = ?, known = ? WHERE mac = ?",
+            (new_nick, new_known, mac),
+        )
+        return {
+            "mac": row[0],
+            "ip": row[1],
+            "vendor": row[2] or "",
+            "nickname": new_nick,
+            "known": bool(new_known),
+            "online": bool(row[5]),
+            "first_seen": int(row[6]),
+            "last_seen": int(row[7]),
+        }
+
+
+def open_internet_outage(started_at: int, detail: str = "") -> int:
+    """Record a new internet outage if none is currently open, keeping latest 100 entries."""
+    ts = int(started_at)
+    with _connect() as conn:
+        existing = conn.execute(
+            "SELECT id FROM internet_outages WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if existing is not None:
+            return int(existing[0])
+        cur = conn.execute(
+            "INSERT INTO internet_outages (started_at, ended_at, duration_sec, detail) "
+            "VALUES (?, NULL, NULL, ?)",
+            (ts, detail[:200]),
+        )
+        conn.execute(
+            "DELETE FROM internet_outages WHERE id NOT IN ("
+            "SELECT id FROM internet_outages ORDER BY id DESC LIMIT 100"
+            ")"
+        )
+        return int(cur.lastrowid or 0)
+
+
+def close_internet_outage(ended_at: int) -> dict | None:
+    """Close the active internet outage and calculate its total duration."""
+    ts = int(ended_at)
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, started_at, detail FROM internet_outages "
+            "WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        outage_id, started_at, detail = int(row[0]), int(row[1]), row[2] or ""
+        duration = max(0, ts - started_at)
+        conn.execute(
+            "UPDATE internet_outages SET ended_at = ?, duration_sec = ? WHERE id = ?",
+            (ts, duration, outage_id),
+        )
+        return {
+            "id": outage_id,
+            "started_at": started_at,
+            "ended_at": ts,
+            "duration_sec": duration,
+            "detail": detail,
+        }
+
+
+def list_internet_outages(limit: int = 30) -> list[dict]:
+    """Return recent internet outage records ordered newest first."""
+    try:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT id, started_at, ended_at, duration_sec, detail "
+                "FROM internet_outages ORDER BY id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [
+            {
+                "id": int(r[0]),
+                "started_at": int(r[1]),
+                "ended_at": int(r[2]) if r[2] is not None else None,
+                "duration_sec": int(r[3]) if r[3] is not None else None,
+                "detail": r[4] or "",
+            }
             for r in rows
         ]
     except sqlite3.Error:

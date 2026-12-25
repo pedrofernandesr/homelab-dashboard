@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import tempfile
 import threading
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -35,6 +36,41 @@ def load_projects() -> dict:
             _projects_cache = {}
             _projects_mtime = None
         return {}
+
+
+def save_projects(projects: dict) -> None:
+    """Atomically persist managed projects dictionary to projects.json."""
+    global _projects_cache, _projects_mtime
+    content = json.dumps(projects, ensure_ascii=False, indent=2) + "\n"
+    with _projects_lock:
+        PROJECTS_CFG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(PROJECTS_CFG_PATH.parent),
+                prefix=".projects_",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp.write(content)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                tmp_path = Path(tmp.name)
+            os.replace(str(tmp_path), str(PROJECTS_CFG_PATH))
+            tmp_path = None
+            _projects_cache = dict(projects)
+            try:
+                _projects_mtime = PROJECTS_CFG_PATH.stat().st_mtime
+            except OSError:
+                _projects_mtime = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def load_telegram_cfg() -> dict:

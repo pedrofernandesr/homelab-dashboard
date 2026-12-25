@@ -1,6 +1,6 @@
 """HTTP API route handlers preserving the exact JSON contract."""
 
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 import json
 import subprocess
 
@@ -25,13 +25,21 @@ from backend.collectors import (
 )
 from backend.collectors.ewelink import schedule_plug_off
 from backend.config import load_telegram_cfg, save_telegram_cfg
-from backend.db import insert_system_event, read_history, read_screen_events, read_system_events
+from backend.db import (
+    insert_system_event,
+    read_history,
+    read_screen_events,
+    read_system_events,
+    update_network_device,
+)
 from backend.monitors import control_cebraspe_monitor, read_monitors
+from backend.network_monitor import home_network_monitor, normalize_mac
 from backend.projects import (
     control_project,
     read_docker_containers,
     read_project_logs,
     read_projects,
+    update_project_wake_config,
 )
 from backend.screen import (
     control_screen,
@@ -102,6 +110,13 @@ def handle_get_stats(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[in
             "wifi": safe_call(read_wifi_signal, None),
             "io": rates["net_io"],
         },
+        "home_network": safe_call(
+            lambda: {
+                "summary": home_network_monitor.get_snapshot()["summary"],
+                "internet": home_network_monitor.get_snapshot()["internet"],
+            },
+            None,
+        ),
         "processes": safe_call(read_top_processes, []),
         "containers": safe_call(read_docker_containers, []),
         "projects": safe_call(read_projects, []),
@@ -147,6 +162,34 @@ def handle_post_project_action(_ctx: RequestContext, params: tuple[str, ...]) ->
     if ok:
         insert_system_event("project_action", "info", pid, f"Ação {action} executada pelo painel")
     return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_post_project_wake_config(
+    ctx: RequestContext, params: tuple[str, ...]
+) -> tuple[int, dict]:
+    """POST /api/projects/<id>/wake-config - update Wake-on-Demand settings."""
+    pid = params[0]
+    raw = ctx.body_bytes or b"{}"
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return 400, {"ok": False, "message": "JSON invalido"}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return 400, {"ok": False, "message": "JSON invalido"}
+
+    on_demand = data["on_demand"] if "on_demand" in data else None
+    if on_demand is not None and not isinstance(on_demand, bool):
+        return 400, {"ok": False, "message": "Campo on_demand deve ser booleano"}
+    idle_minutes = data["idle_minutes"] if "idle_minutes" in data else None
+    if idle_minutes is not None and isinstance(idle_minutes, bool):
+        return 400, {"ok": False, "message": "Campo idle_minutes invalido"}
+
+    ok, msg, project = update_project_wake_config(
+        pid, on_demand=on_demand, idle_minutes=idle_minutes
+    )
+    if not ok:
+        return 400, {"ok": False, "message": msg}
+    return 200, {"ok": True, "message": msg, "project": project}
 
 
 def handle_post_monitor_cebraspe(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
@@ -233,6 +276,43 @@ def handle_post_alerts_notify(ctx: RequestContext, _params: tuple[str, ...]) -> 
         return 400, {"ok": False, "message": "Campo message obrigatório"}
     ok, msg = send_telegram_msg(text[:1000])
     return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def handle_get_network_monitor(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """GET /api/network - home LAN devices and internet outage history."""
+    return 200, home_network_monitor.get_snapshot()
+
+
+def handle_post_network_scan(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/network/scan - trigger an immediate LAN ARP/ping sweep scan."""
+    snapshot = home_network_monitor.scan_lan(run_sweep=True)
+    return 200, {"ok": True, **snapshot}
+
+
+def handle_post_network_device(ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/network/devices/<mac> - update nickname and known flag."""
+    mac = normalize_mac(unquote(params[0]))
+    if not mac:
+        return 400, {"ok": False, "message": "MAC invalido"}
+    raw = ctx.body_bytes or b"{}"
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return 400, {"ok": False, "message": "JSON invalido"}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return 400, {"ok": False, "message": "JSON invalido"}
+
+    nickname = data.get("nickname") if "nickname" in data else None
+    if nickname is not None and not isinstance(nickname, str):
+        return 400, {"ok": False, "message": "Campo nickname deve ser texto"}
+    known = data.get("known") if "known" in data else None
+    if known is not None and not isinstance(known, bool):
+        return 400, {"ok": False, "message": "Campo known deve ser booleano"}
+
+    updated = update_network_device(mac, nickname=nickname, known=known)
+    if updated is None:
+        return 404, {"ok": False, "message": "Dispositivo nao encontrado"}
+    return 200, {"ok": True, "device": updated}
 
 
 def handle_post_power(_ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:

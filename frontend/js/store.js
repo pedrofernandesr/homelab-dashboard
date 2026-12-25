@@ -5,6 +5,7 @@ import { isValidNum } from "./ui/format.js";
 
 const STATS_INTERVAL_MS = 3000;
 const HISTORY_INTERVAL_MS = 30000;
+const NETWORK_INTERVAL_MS = 15000;
 const MAX_SPARK_POINTS = 60;
 
 const state = {
@@ -19,6 +20,9 @@ const state = {
   historyLoading: false,
   historyError: null,
   lastHistoryAt: 0,
+  networkData: null,
+  networkLoading: false,
+  networkError: null,
   selectedLogProject: "",
   pausedByVisibility: document.hidden,
   spark: {
@@ -34,8 +38,10 @@ const state = {
 const listeners = new Set();
 let statsTimer = null;
 let historyTimer = null;
+let networkTimer = null;
 let statsInFlight = false;
 let historyInFlight = false;
+let networkInFlight = false;
 let sparkSeeded = false;
 
 function pushRing(arr, val) {
@@ -126,6 +132,23 @@ export async function fetchHistoryOnce(hours = state.historyHours) {
   }
 }
 
+export async function fetchNetworkOnce() {
+  if (networkInFlight) return;
+  networkInFlight = true;
+  state.networkLoading = true;
+  try {
+    const data = await api.getNetworkMonitor();
+    state.networkData = data;
+    state.networkError = null;
+  } catch (err) {
+    state.networkError = err.message || "Falha ao consultar monitor de rede";
+  } finally {
+    state.networkLoading = false;
+    networkInFlight = false;
+    emit("network");
+  }
+}
+
 function stopTimers() {
   if (statsTimer) {
     window.clearInterval(statsTimer);
@@ -134,6 +157,10 @@ function stopTimers() {
   if (historyTimer) {
     window.clearInterval(historyTimer);
     historyTimer = null;
+  }
+  if (networkTimer) {
+    window.clearInterval(networkTimer);
+    networkTimer = null;
   }
 }
 
@@ -162,6 +189,11 @@ function syncPollingSchedule() {
     );
   } else if (!sparkSeeded) {
     fetchHistoryOnce(1);
+  }
+
+  if (state.route === "rede") {
+    fetchNetworkOnce();
+    networkTimer = window.setInterval(fetchNetworkOnce, NETWORK_INTERVAL_MS);
   }
 }
 
@@ -194,6 +226,9 @@ export async function refreshActiveView() {
   const tasks = [fetchStatsOnce()];
   if (state.route === "hardware") {
     tasks.push(fetchHistoryOnce(state.historyHours));
+  }
+  if (state.route === "rede") {
+    tasks.push(fetchNetworkOnce());
   }
   await Promise.all(tasks);
 }

@@ -77,12 +77,27 @@ async function request(path, options = {}) {
 export const api = {
   getStats: () => request("/api/stats"),
   getHistory: (hours = 1) => request(`/api/history?hours=${encodeURIComponent(hours)}`),
+  getNetworkMonitor: () => request("/api/network", { timeoutMs: 8000 }),
+  triggerNetworkScan: () =>
+    request("/api/network/scan", { method: "POST", timeoutMs: 30000 }),
+  updateNetworkDevice: (mac, payload) =>
+    request(`/api/network/devices/${encodeURIComponent(mac)}`, {
+      method: "POST",
+      json: payload,
+      timeoutMs: 10000,
+    }),
   getProjectLogs: (id) =>
     request(`/api/projects/${encodeURIComponent(id)}/logs`, { timeoutMs: 12000, retries: 0 }),
   controlProject: (id, action) =>
     request(`/api/projects/${encodeURIComponent(id)}/${encodeURIComponent(action)}`, {
       method: "POST",
       timeoutMs: 120000,
+    }),
+  updateProjectWakeConfig: (id, payload) =>
+    request(`/api/projects/${encodeURIComponent(id)}/wake-config`, {
+      method: "POST",
+      json: payload,
+      timeoutMs: 10000,
     }),
   controlCebraspeMonitor: (action) =>
     request(`/api/monitors/cebraspe/${encodeURIComponent(action)}`, {

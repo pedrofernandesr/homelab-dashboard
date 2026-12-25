@@ -134,13 +134,96 @@ function moveWithinGroup(currentIds, groupIds, pid, dir) {
   return next;
 }
 
+function fmtIdleShort(seconds) {
+  if (!isValidNum(seconds)) return "";
+  if (seconds < 60) return "Ocioso <1m";
+  const mins = Math.floor(seconds / 60);
+  if (mins < 60) return `Ocioso ${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `Ocioso ${hrs}h${rem}m` : `Ocioso ${hrs}h`;
+}
+
+function renderWakeControls(p, idAttr, nameAttr) {
+  if (p.protected) {
+    return `
+      <div class="project-wake-row project-wake-protected">
+        <span class="project-wake-static">
+          ${iconSvg("shield-check", 14)}
+          <span>Sempre ativo</span>
+        </span>
+      </div>
+    `;
+  }
+  const onDemand = Boolean(p.on_demand);
+  const idleMin = isValidNum(p.idle_minutes) ? Math.max(1, Math.round(p.idle_minutes)) : 30;
+  const presets = [15, 30, 60, 120];
+  if (!presets.includes(idleMin)) {
+    presets.push(idleMin);
+    presets.sort((a, b) => a - b);
+  }
+  const optionsHtml = presets
+    .map(
+      (m) =>
+        `<option value="${m}" ${m === idleMin ? "selected" : ""}>${m} min</option>`
+    )
+    .join("");
+  const idleMeta =
+    onDemand && p.status !== "stopped" && isValidNum(p.idle_seconds)
+      ? `<span class="project-wake-idle mono">${escapeHtml(fmtIdleShort(p.idle_seconds))}</span>`
+      : "";
+  const toggleId = `wake-toggle-${idAttr}`;
+  const selectId = `wake-idle-${idAttr}`;
+  return `
+    <div class="project-wake-row">
+      <div class="project-wake-left">
+        <label class="switch switch-compact" for="${toggleId}" title="Ativar Wake-on-Demand e auto-hibernação">
+          <input
+            type="checkbox"
+            id="${toggleId}"
+            data-proj-wake-toggle="1"
+            data-proj-id="${idAttr}"
+            data-proj-name="${nameAttr}"
+            data-focus-key="wake-toggle:${idAttr}"
+            ${onDemand ? "checked" : ""}
+          />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+        <label class="project-wake-label" for="${toggleId}">Sob demanda</label>
+      </div>
+      <div class="project-wake-right">
+        ${idleMeta}
+        <label for="${selectId}" class="sr-only">Tempo de ociosidade para ${nameAttr}</label>
+        <select
+          id="${selectId}"
+          class="project-wake-select"
+          data-proj-wake-idle="1"
+          data-proj-id="${idAttr}"
+          data-proj-name="${nameAttr}"
+          data-focus-key="wake-idle:${idAttr}"
+          ${onDemand ? "" : "disabled"}
+        >
+          ${optionsHtml}
+        </select>
+      </div>
+    </div>
+  `;
+}
+
 function renderProjectCard(p, groupName, idx, groupLen, isRecentStopped, host) {
   const st = projectStatusMeta(p);
-  const url = p.port ? `http://${host}:${p.port}` : "";
+  const useProxy = Boolean(p.on_demand && !p.protected && isValidNum(p.proxy_port));
+  const openPort = useProxy ? p.proxy_port : p.port;
+  const url = openPort ? `http://${host}:${openPort}` : "";
   const idAttr = escapeHtml(p.id);
   const nameAttr = escapeHtml(p.name);
   const prevDisabled = idx === 0 ? "disabled" : "";
   const nextDisabled = idx === groupLen - 1 ? "disabled" : "";
+  const portText = useProxy
+    ? `Porta ${escapeHtml(p.port)} / Proxy ${escapeHtml(p.proxy_port)}`
+    : p.port
+    ? `Porta ${escapeHtml(p.port)}`
+    : `Porta ${MISSING}`;
   return `
     <article
       class="project-item"
@@ -165,8 +248,8 @@ function renderProjectCard(p, groupName, idx, groupLen, isRecentStopped, host) {
         <div class="project-endpoint">
           ${
             url
-              ? `<span>Porta ${escapeHtml(p.port)}</span><span>/</span><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="truncate" title="${escapeHtml(url)}"><span>Abrir</span>${iconSvg("external-link", 14)}</a>`
-              : `<span>Porta ${MISSING}</span>`
+              ? `<span>${portText}</span><span>/</span><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="truncate" title="${escapeHtml(url)}"><span>Abrir</span>${iconSvg("external-link", 14)}</a>`
+              : `<span>${portText}</span>`
           }
         </div>
         <div class="project-order-controls" role="group" aria-label="Reordenar ${nameAttr}">
@@ -198,6 +281,7 @@ function renderProjectCard(p, groupName, idx, groupLen, isRecentStopped, host) {
           </button>
         </div>
       </div>
+      ${renderWakeControls(p, idAttr, nameAttr)}
       <div class="project-actions">
         <button
           type="button"
@@ -267,6 +351,9 @@ function serviceStatusMeta(status) {
 }
 
 function projectStatusMeta(proj) {
+  if (proj.waking) {
+    return { cls: "badge-warn", dot: "dot-warn", label: "Iniciando..." };
+  }
   if (proj.status === "running") {
     return {
       cls: "badge-ok",
@@ -337,6 +424,64 @@ export const sistemasView = {
 
       <div id="sysBody">${renderSkeleton()}</div>
     `;
+
+    container.addEventListener(
+      "change",
+      async (ev) => {
+        const toggleEl = ev.target.closest("[data-proj-wake-toggle]");
+        if (toggleEl) {
+          const pid = toggleEl.getAttribute("data-proj-id");
+          const pname = toggleEl.getAttribute("data-proj-name") || pid;
+          const nextOnDemand = Boolean(toggleEl.checked);
+          toggleEl.disabled = true;
+          try {
+            await api.updateProjectWakeConfig(pid, { on_demand: nextOnDemand });
+            showToast({
+              type: "ok",
+              title: nextOnDemand ? "Wake-on-Demand ativado" : "Wake-on-Demand desativado",
+              message: `${pname} atualizado com sucesso.`,
+            });
+          } catch (err) {
+            toggleEl.checked = !nextOnDemand;
+            showToast({
+              type: "danger",
+              title: `Falha ao configurar ${pname}`,
+              message: err.message,
+            });
+          } finally {
+            toggleEl.disabled = false;
+            await refreshActiveView();
+          }
+          return;
+        }
+
+        const idleEl = ev.target.closest("[data-proj-wake-idle]");
+        if (idleEl) {
+          const pid = idleEl.getAttribute("data-proj-id");
+          const pname = idleEl.getAttribute("data-proj-name") || pid;
+          const mins = Number(idleEl.value);
+          idleEl.disabled = true;
+          try {
+            await api.updateProjectWakeConfig(pid, { idle_minutes: mins });
+            showToast({
+              type: "ok",
+              title: "Ociosidade atualizada",
+              message: `${pname} hibernara apos ${mins} min sem acesso.`,
+            });
+          } catch (err) {
+            showToast({
+              type: "danger",
+              title: `Falha ao configurar ${pname}`,
+              message: err.message,
+            });
+          } finally {
+            idleEl.disabled = false;
+            await refreshActiveView();
+          }
+        }
+      },
+      { signal }
+    );
 
     container.addEventListener(
       "input",

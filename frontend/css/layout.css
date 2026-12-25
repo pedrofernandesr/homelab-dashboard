@@ -438,7 +438,7 @@ body.sidebar-collapsed .app-shell {
     bottom: 0;
     z-index: 35;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     background: rgba(17, 22, 32, 0.96);
     backdrop-filter: blur(10px);
     border-top: 1px solid var(--border);

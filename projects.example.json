@@ -3,6 +3,9 @@
     "name": "Meu App",
     "dir": "/home/usuario/apps/meu-app",
     "port": 3000,
+    "proxy_port": 4000,
+    "on_demand": true,
+    "idle_minutes": 30,
     "public_url": null
   }
 }

@@ -15,11 +15,13 @@ import { iconSvg, mountIconSprite } from "./ui/icons.js";
 import { configuracoesView } from "./views/configuracoes.js";
 import { hardwareView } from "./views/hardware.js";
 import { logsView } from "./views/logs.js";
+import { redeView } from "./views/rede.js";
 import { sistemasView } from "./views/sistemas.js";
 
 const VIEWS = {
   sistemas: sistemasView,
   hardware: hardwareView,
+  rede: redeView,
   logs: logsView,
   configuracoes: configuracoesView,
 };

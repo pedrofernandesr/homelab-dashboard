@@ -13,6 +13,7 @@ from backend.collectors import (
     safe_call,
 )
 from backend.config import load_projects, load_telegram_cfg
+from backend.network_monitor import home_network_monitor
 from backend.projects import control_project, read_projects, validate_project_id
 from backend.screen import control_screen, read_screen_state
 
@@ -62,12 +63,60 @@ def handle_telegram_command(text: str) -> str:
             f"<b>COMANDOS DO SERVIDOR</b> <code>{host}</code>\n"
             "------------------------\n"
             "<code>/status</code> — Resumo completo em tempo real\n"
+            "<code>/rede</code> — Dispositivos online na LAN e internet\n"
             "<code>/links</code> — Todos os links (casa, Tailscale e publicos)\n"
             f"<code>/ligar &lt;{escape(keys)}&gt;</code>\n"
             f"<code>/desligar &lt;{escape(keys)}&gt;</code>\n"
             "<code>/tela_on</code> — Acender display\n"
             "<code>/tela_off</code> — Apagar display"
         )
+
+    if cmd == "/rede":
+        snap = home_network_monitor.get_snapshot()
+        summary = snap["summary"]
+        inet = snap["internet"]
+        if inet["online"] is True:
+            lat = f" ({inet['latency_ms']} ms)" if inet.get("latency_ms") is not None else ""
+            inet_str = f"Online{lat}"
+        elif inet["online"] is False:
+            inet_str = "Offline"
+        else:
+            inet_str = "--"
+
+        online_devs = [d for d in snap["devices"] if d["online"]]
+        known_online = [d for d in online_devs if d["known"]]
+        unknown_online = [d for d in online_devs if not d["known"]]
+
+        lines = [
+            f"<b>REDE DA CASA</b> <code>{escape(snap['subnet'])}</code>",
+            "------------------------",
+            f"<b>Internet:</b> <code>{escape(inet_str)}</code>",
+            (
+                f"<b>Online agora:</b> <code>{summary['online']}</code> "
+                f"(Conhecidos: <code>{summary['known_online']}</code> | "
+                f"Desconhecidos: <code>{summary['unknown_online']}</code>)"
+            ),
+            "",
+            "<b>Conhecidos online:</b>",
+        ]
+        if known_online:
+            for d in known_online:
+                label = d["nickname"] or d["vendor"] or d["mac"]
+                lines.append(f"  - {escape(label)} (<code>{escape(d['ip'])}</code>)")
+        else:
+            lines.append("  Nenhum")
+
+        lines.append("")
+        lines.append("<b>Desconhecidos online:</b>")
+        if unknown_online:
+            for d in unknown_online:
+                extra = d["nickname"] or d["vendor"] or "Fabricante desconhecido"
+                lines.append(
+                    f"  - <code>{escape(d['ip'])}</code> | <code>{escape(d['mac'])}</code> ({escape(extra)})"
+                )
+        else:
+            lines.append("  Nenhum")
+        return "\n".join(lines)
 
     if cmd == "/links":
         from backend.collectors import read_network

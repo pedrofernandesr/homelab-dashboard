@@ -21,6 +21,12 @@ CEBRASPE_MONITORS: tuple[dict, ...] = (
         "state_path": Path("/home/pedro/cebraspe-cbmma26-state.json"),
         "default_url": "https://www.cebraspe.org.br/concursos/cbm_ma_26",
     },
+    {
+        "id": "doema",
+        "name": "DOEMA (Diário Oficial MA)",
+        "state_path": Path("/home/pedro/doema-state.json"),
+        "default_url": "https://diariooficial.ma.gov.br/index.php?page=busca&termo=Cebraspe",
+    },
 )
 
 _COUNT_KEYS = (

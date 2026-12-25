@@ -3,6 +3,7 @@
 const VALID_ROUTES = {
   sistemas: { title: "Sistemas", docTitle: "Sistemas - Home Lab" },
   hardware: { title: "Hardware", docTitle: "Hardware - Home Lab" },
+  rede: { title: "Rede", docTitle: "Rede da Casa - Home Lab" },
   logs: { title: "Logs", docTitle: "Logs - Home Lab" },
   configuracoes: { title: "Configurações", docTitle: "Configurações - Home Lab" },
 };

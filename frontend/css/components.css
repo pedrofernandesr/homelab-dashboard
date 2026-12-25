@@ -1618,3 +1618,184 @@
   margin-top: var(--sp-3);
   flex-wrap: wrap;
 }
+
+/* Project Wake-on-Demand controls */
+.project-wake-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 6px 10px;
+  border-radius: var(--r-ctrl);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  min-height: 36px;
+}
+
+.project-wake-protected {
+  justify-content: flex-start;
+}
+
+.project-wake-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-12);
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.project-wake-left,
+.project-wake-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-wake-label {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.project-wake-idle {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.project-wake-select {
+  height: 26px;
+  padding: 0 22px 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background-color: var(--surface-3);
+  color: var(--text);
+  font-size: var(--fs-12);
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239AA4B8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  cursor: pointer;
+}
+
+.project-wake-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.switch-compact {
+  width: 36px;
+  height: 20px;
+}
+
+.switch-compact .switch-track {
+  width: 36px;
+  height: 20px;
+}
+
+.switch-compact .switch-thumb {
+  width: 14px;
+  height: 14px;
+}
+
+.switch-compact input:checked + .switch-track .switch-thumb {
+  transform: translateX(16px);
+}
+
+/* Home Network Monitor (#/rede) */
+.net-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.net-search-wrap {
+  flex: 1;
+  min-width: 220px;
+}
+
+.net-outage-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.net-outage-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--sp-3);
+  border-radius: var(--r-ctrl);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.net-outage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.net-outage-detail {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+dialog.net-dialog {
+  width: min(440px, calc(100vw - 24px));
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-card);
+  background: var(--surface-3);
+  color: var(--text);
+  margin: auto;
+}
+
+dialog.net-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+dialog.net-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.net-dialog::backdrop {
+  background: rgba(5, 7, 12, 0.72);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.net-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.net-dialog-title {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+.net-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.net-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

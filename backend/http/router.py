@@ -10,6 +10,7 @@ from backend.http.handlers import (
     MAX_JSON_BODY_BYTES,
     RequestContext,
     handle_get_history,
+    handle_get_network_monitor,
     handle_get_project_logs,
     handle_get_stats,
     handle_post_alerts_config,
@@ -17,8 +18,11 @@ from backend.http.handlers import (
     handle_post_alerts_test,
     handle_post_backlight,
     handle_post_monitor_cebraspe,
+    handle_post_network_device,
+    handle_post_network_scan,
     handle_post_power,
     handle_post_project_action,
+    handle_post_project_wake_config,
     handle_post_screen,
 )
 from backend.http.static import resolve_static_file
@@ -28,8 +32,12 @@ RouteHandler = Callable[[RequestContext, tuple[str, ...]], tuple[int, dict]]
 ROUTES: tuple[tuple[str, re.Pattern[str], RouteHandler], ...] = (
     ("GET", re.compile(r"^/api/stats$"), handle_get_stats),
     ("GET", re.compile(r"^/api/history$"), handle_get_history),
+    ("GET", re.compile(r"^/api/network$"), handle_get_network_monitor),
+    ("POST", re.compile(r"^/api/network/scan$"), handle_post_network_scan),
+    ("POST", re.compile(r"^/api/network/devices/([^/]+)$"), handle_post_network_device),
     ("GET", re.compile(r"^/api/projects/([^/]+)/logs$"), handle_get_project_logs),
     ("POST", re.compile(r"^/api/projects/([^/]+)/(start|stop)$"), handle_post_project_action),
+    ("POST", re.compile(r"^/api/projects/([^/]+)/wake-config$"), handle_post_project_wake_config),
     ("POST", re.compile(r"^/api/monitors/cebraspe/(start|stop)$"), handle_post_monitor_cebraspe),
     ("POST", re.compile(r"^/api/screen/(on|off)$"), handle_post_screen),
     ("POST", re.compile(r"^/api/backlight/([^/]+)$"), handle_post_backlight),

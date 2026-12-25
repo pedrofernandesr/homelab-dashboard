@@ -15,6 +15,10 @@ Nenhum valor sensivel real (`bot_token`, `chat_id`, IPs internos reais ou caminh
 | `GET` | `/api/projects/<id>/logs` | Ultimas linhas de log de um projeto Docker Compose gerenciado |
 | `POST` | `/api/projects/<id>/start` | Inicia um projeto Docker Compose (`docker compose up -d --no-build`) |
 | `POST` | `/api/projects/<id>/stop` | Para um projeto Docker Compose (`docker compose stop`) |
+| `POST` | `/api/projects/<id>/wake-config` | Ativa/desativa o modo Wake-on-Demand e o tempo de ociosidade (`idle_minutes`) |
+| `GET` | `/api/network` | Dispositivos descobertos na LAN, resumo online/offline e historico de quedas de internet |
+| `POST` | `/api/network/scan` | Dispara uma varredura imediata ARP + ping sweep na LAN |
+| `POST` | `/api/network/devices/<mac>` | Atualiza apelido (`nickname`) e flag `known` de um dispositivo |
 | `POST` | `/api/monitors/cebraspe/start` | Ativa o servico `systemd --user cebraspe-monitor.service` |
 | `POST` | `/api/monitors/cebraspe/stop` | Desativa o servico `systemd --user cebraspe-monitor.service` |
 | `POST` | `/api/screen/on` | Liga o display via DPMS (`xset dpms force on`) e registra evento |
@@ -136,6 +140,14 @@ Retorna o estado atual consolidado do servidor. Caso um sensor ou utilitario do 
       "id": "string",
       "name": "string",
       "port": "integer",
+      "public_url": "string | null",
+      "proxy_port": "integer | null",
+      "protected": "boolean",
+      "on_demand": "boolean",
+      "idle_minutes": "integer",
+      "waking": "boolean",
+      "last_activity": "integer | null",
+      "idle_seconds": "integer | null",
       "status": "string (running | partial | stopped)",
       "running": "integer",
       "total": "integer"
@@ -143,7 +155,7 @@ Retorna o estado atual consolidado do servidor. Caso um sensor ou utilitario do 
   ],
   "monitors": [
     {
-      "id": "string (pm_ma_26 | cbm_ma_26)",
+      "id": "string (pm_ma_26 | cbm_ma_26 | doema)",
       "name": "string",
       "url": "string",
       "items_count": "integer | null",
@@ -359,9 +371,37 @@ Ativa ou desativa o servico `systemd --user cebraspe-monitor.service` (sem `shel
 
 ## Workers de Background
 
-O processo principal inicializa quatro threads `daemon=True`:
+O processo principal inicializa seis threads `daemon=True`:
 
 1. `metrics_collector`: coleta CPU, RAM, temperatura principal e Watts do pacote RAPL a cada 30s, grava em `metrics` e remove registros com mais de 24h.
-2. `alerts_monitor`: verifica a cada 30s notificacao de boot, temperatura acima de 75 C, uso da particao `/` acima de 85% e parada de containers Docker em execucao.
-3. `telegram_command_poller`: executa long-polling (`getUpdates`) aceitando comandos (`/start`, `/ajuda`, `/help`, `/status`, `/ligar`, `/desligar`, `/tela_on`, `/tela_off`) exclusivamente do `chat_id` autorizado.
+2. `alerts_monitor`: verifica a cada 30s notificacao de boot, temperatura acima de 75 C, uso da particao `/` acima de 85% e parada inesperada de containers Docker em execucao (ignorando paradas intencionais e auto-hibernacoes).
+3. `telegram_command_poller`: executa long-polling (`getUpdates`) aceitando comandos (`/start`, `/ajuda`, `/help`, `/status`, `/rede`, `/ligar`, `/desligar`, `/tela_on`, `/tela_off`) exclusivamente do `chat_id` autorizado.
 4. `screen_watcher`: monitora `xset q` a cada 5s para registrar transicoes automaticas de estado da tela na tabela `screen_events` (mantendo os ultimos 200 eventos).
+5. `idle_hibernator`: reconcilia os micro-proxies HTTP reversos (`proxy_port`, faixa `4000+`) e executa `docker compose stop` em projetos com `on_demand: true` que excedam `idle_minutes` sem acesso (nunca desliga `adguard` ou `filebrowser`).
+6. `network_monitor`: verifica a internet externa com retry a cada 30s (registrando quedas em `internet_outages`) e varre dispositivos na LAN via ARP/ping sweep a cada 60s (registrando em `network_devices` e alertando MACs novos via Telegram).
+
+---
+
+### 11. `POST /api/projects/<id>/wake-config`
+
+Atualiza os parametros de Wake-on-Demand de um projeto gerenciado em `projects.json` e reconcilia os proxies reversos imediatamente.
+
+- **Corpo JSON:**
+
+```json
+{
+  "on_demand": "boolean (opcional)",
+  "idle_minutes": "integer 1..1440 (opcional)"
+}
+```
+
+- **Codigos HTTP:** `200 OK` ou `400 Bad Request` (projeto protegido, inexistente ou parametro invalido).
+- **Estrutura JSON de resposta (`200 OK`):**
+
+```json
+{
+  "ok": true,
+  "message": "OK",
+  "project": { "...": "resumo atualizado do projeto" }
+}
+```

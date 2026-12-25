@@ -31,6 +31,14 @@ const DEFAULT_CEBRASPE_MONITORS = [
     active: false,
     status: "unavailable",
   },
+  {
+    id: "doema",
+    name: "DOEMA (Diário Oficial MA)",
+    url: "https://diariooficial.ma.gov.br/index.php?page=busca&termo=Cebraspe",
+    items_count: null,
+    active: false,
+    status: "unavailable",
+  },
 ];
 
 export const configuracoesView = {
@@ -171,7 +179,7 @@ export const configuracoesView = {
             <div class="card-head">
               <div>
                 <div class="section-label">Editais e Concursos</div>
-                <h2 class="card-title">Monitores Cebraspe</h2>
+                <h2 class="card-title">Monitores Cebraspe e DOEMA</h2>
               </div>
               <span class="badge badge-neutral" id="cfgCebraspeBadge">
                 <span class="dot"></span>

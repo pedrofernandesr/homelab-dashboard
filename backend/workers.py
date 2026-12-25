@@ -17,8 +17,10 @@ from backend.collectors import (
 from backend.config import load_telegram_cfg
 from backend.db import init_db, insert_metric_point, insert_system_event
 from backend.projects import read_docker_containers
+from backend.network_monitor import home_network_monitor
 from backend.screen import check_and_log_auto_transition, read_screen_state
 from backend.telegram_bot import handle_telegram_command, send_telegram_msg
+from backend.wake_on_demand import is_expected_stop, wake_manager
 
 _stop_event = threading.Event()
 _worker_threads: list[threading.Thread] = []
@@ -178,13 +180,17 @@ def alerts_monitor(stop_event: threading.Event | None = None) -> None:
             if initialized_containers:
                 stopped = prev_running - cur_running
                 started = cur_running - prev_running
+                unexpected_stopped: list[str] = []
                 for cname in sorted(stopped):
+                    if is_expected_stop(cname):
+                        continue
+                    unexpected_stopped.append(cname)
                     detail = _inspect_container_exit(cname)
                     insert_system_event("container_stopped", "danger", cname, detail)
                 for cname in sorted(started):
                     insert_system_event("container_started", "ok", cname, "Container em execução")
-                if stopped and tg_active and now - last_alert.get("docker", 0) > 60:
-                    names = ", ".join(sorted(stopped))
+                if unexpected_stopped and tg_active and now - last_alert.get("docker", 0) > 60:
+                    names = ", ".join(unexpected_stopped)
                     send_telegram_msg(f"[ALERTA] Container parou no {host}: {names}")
                     last_alert["docker"] = now
             prev_running = cur_running
@@ -195,14 +201,54 @@ def alerts_monitor(stop_event: threading.Event | None = None) -> None:
             break
 
 
+def idle_hibernator(stop_event: threading.Event | None = None) -> None:
+    """Reconcile Wake-on-Demand proxies and stop idle on-demand projects every 30s."""
+    ev = stop_event or _stop_event
+    init_db()
+    try:
+        wake_manager.reconcile_proxies()
+    except Exception:
+        pass
+    while not ev.is_set():
+        try:
+            wake_manager.reconcile_proxies()
+            wake_manager.check_idle_projects()
+        except Exception:
+            pass
+        if ev.wait(30.0):
+            break
+
+
+def network_monitor_worker(stop_event: threading.Event | None = None) -> None:
+    """Check internet reachability every 30s and scan LAN devices every 60s."""
+    ev = stop_event or _stop_event
+    init_db()
+    tick = 0
+    while not ev.is_set():
+        try:
+            home_network_monitor.check_internet()
+        except Exception:
+            pass
+        if tick % 2 == 0:
+            try:
+                home_network_monitor.scan_lan(run_sweep=True)
+            except Exception:
+                pass
+        tick += 1
+        if ev.wait(30.0):
+            break
+
+
 def start_workers() -> list[threading.Thread]:
-    """Start the four daemon background threads if not already running."""
+    """Start daemon background threads if not already running."""
     _stop_event.clear()
     targets = (
         ("metrics_collector", metrics_collector),
         ("alerts_monitor", alerts_monitor),
         ("telegram_command_poller", telegram_command_poller),
         ("screen_watcher", screen_watcher),
+        ("idle_hibernator", idle_hibernator),
+        ("network_monitor", network_monitor_worker),
     )
     started: list[threading.Thread] = []
     for name, fn in targets:
