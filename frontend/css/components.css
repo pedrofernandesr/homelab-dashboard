@@ -880,8 +880,9 @@
 }
 
 .stat-chips {
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--r-ctrl);
   background: var(--surface-2);
@@ -891,10 +892,15 @@
 .stat-chip {
   display: flex;
   align-items: baseline;
+  justify-content: center;
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-3);
   border-right: 1px solid var(--border);
   font-size: var(--fs-12);
+}
+
+.stat-chip:last-child {
+  border-right: 0;
 }
 
 @media (max-width: 600px) {
