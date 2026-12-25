@@ -234,6 +234,11 @@ def network_monitor_worker(stop_event: threading.Event | None = None) -> None:
                 home_network_monitor.scan_lan(run_sweep=True)
             except Exception:
                 pass
+        if tick % 120 == 4:
+            try:
+                home_network_monitor.run_speed_test()
+            except Exception:
+                pass
         tick += 1
         if ev.wait(30.0):
             break

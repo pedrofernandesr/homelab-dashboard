@@ -95,6 +95,10 @@ export const redeView = {
             <span class="dot"></span>
             <span>LAN ${MISSING}</span>
           </span>
+          <button type="button" class="btn btn-secondary" id="netSpeedBtn">
+            ${iconSvg("activity", 16)}
+            <span>Testar velocidade</span>
+          </button>
           <button type="button" class="btn btn-primary" id="netScanBtn">
             ${iconSvg("refresh", 16)}
             <span>Escanear agora</span>
@@ -191,6 +195,21 @@ export const redeView = {
         </section>
       </div>
 
+      <div class="bento-grid stagger-grid" style="margin-top:16px">
+        <section class="card span-12" aria-label="Parciais de Velocidade da Internet">
+          <div class="card-head">
+            <div>
+              <div class="section-label">Velocidade (1h)</div>
+              <h2 class="card-title">Parciais de Internet</h2>
+            </div>
+            <span class="card-sub mono" id="netSpeedSummary">Aguardando medicoes...</span>
+          </div>
+          <div id="netSpeedSlot">
+            <div class="skeleton sk-box"></div>
+          </div>
+        </section>
+      </div>
+
       <dialog id="netDeviceDialog" class="net-dialog" closedby="any" aria-labelledby="netDeviceDialogTitle">
         <div class="net-dialog-head">
           <h1 id="netDeviceDialogTitle" class="net-dialog-title">Editar dispositivo</h1>
@@ -256,6 +275,38 @@ export const redeView = {
               showToast({
                 type: "danger",
                 title: "Falha ao escanear rede",
+                message: err.message,
+              });
+            }
+          });
+        },
+        { signal }
+      );
+    }
+
+    const speedBtn = container.querySelector("#netSpeedBtn");
+    if (speedBtn) {
+      speedBtn.addEventListener(
+        "click",
+        async () => {
+          await withButtonLoading(speedBtn, "Medindo...", async () => {
+            try {
+              const data = await api.triggerSpeedTest();
+              this._lastData = data;
+              this._renderAll(container, data);
+              const latest = Array.isArray(data.speed_tests) && data.speed_tests[0];
+              showToast({
+                type: latest && latest.error ? "warn" : "ok",
+                title: latest && latest.error ? "Teste parcial ou com falha" : "Teste de velocidade concluido",
+                message:
+                  latest && !latest.error
+                    ? `Down ${latest.download_mbps ?? "--"} Mbps / Up ${latest.upload_mbps ?? "--"} Mbps / Ping ${latest.ping_ms ?? "--"} ms`
+                    : (latest && latest.error) || "Sem resposta do servidor de teste.",
+              });
+            } catch (err) {
+              showToast({
+                type: "danger",
+                title: "Falha ao medir velocidade",
                 message: err.message,
               });
             }
@@ -421,6 +472,22 @@ export const redeView = {
       })
       .join("");
 
+    if (this._lastDevicesHtml === rowsHtml && slot.querySelector(".table-scroll tbody")) {
+      return;
+    }
+
+    const existingTableScroll = slot.querySelector(".table-scroll");
+    const existingTbody = existingTableScroll ? existingTableScroll.querySelector("tbody") : null;
+    if (existingTableScroll && existingTbody) {
+      const prevTop = existingTableScroll.scrollTop;
+      const prevLeft = existingTableScroll.scrollLeft;
+      this._lastDevicesHtml = rowsHtml;
+      existingTbody.innerHTML = rowsHtml;
+      existingTableScroll.scrollTop = prevTop;
+      existingTableScroll.scrollLeft = prevLeft;
+      return;
+    }
+
     const nextHtml = `
       <div class="table-scroll">
         <table class="data-table">
@@ -440,30 +507,8 @@ export const redeView = {
       </div>
     `;
 
-    if (this._lastDevicesHtml === nextHtml) {
-      return;
-    }
-
-    const prevScrollX = window.scrollX;
-    const prevScrollY = window.scrollY;
-    const prevTableScroll = slot.querySelector(".table-scroll");
-    const prevTableLeft = prevTableScroll ? prevTableScroll.scrollLeft : 0;
-    const prevHeight = slot.offsetHeight;
-    if (prevHeight > 0) {
-      slot.style.minHeight = `${prevHeight}px`;
-    }
-
-    this._lastDevicesHtml = nextHtml;
+    this._lastDevicesHtml = rowsHtml;
     slot.innerHTML = nextHtml;
-
-    const nextTableScroll = slot.querySelector(".table-scroll");
-    if (nextTableScroll && prevTableLeft > 0) {
-      nextTableScroll.scrollLeft = prevTableLeft;
-    }
-    slot.style.minHeight = "";
-    if (window.scrollY !== prevScrollY || window.scrollX !== prevScrollX) {
-      window.scrollTo({ left: prevScrollX, top: prevScrollY, behavior: "auto" });
-    }
   },
 
   _renderOutages(container, outages) {
@@ -512,6 +557,86 @@ export const redeView = {
     `;
   },
 
+  _renderSpeedTests(container, tests) {
+    const slot = container.querySelector("#netSpeedSlot");
+    const sumEl = container.querySelector("#netSpeedSummary");
+    if (!slot) return;
+
+    if (!tests.length) {
+      if (sumEl) sumEl.textContent = "Sem medicoes ainda";
+      slot.innerHTML = `
+        <div class="empty-state">
+          ${iconSvg("activity", 26)}
+          <div class="empty-title">Nenhuma parcial de velocidade registrada</div>
+          <div class="empty-desc">O teste roda automaticamente a cada 1 hora ou clicando em Testar velocidade.</div>
+        </div>
+      `;
+      return;
+    }
+
+    const validDl = tests.map((t) => t.download_mbps).filter((v) => typeof v === "number");
+    const validUl = tests.map((t) => t.upload_mbps).filter((v) => typeof v === "number");
+    const avgDl = validDl.length
+      ? (validDl.reduce((a, b) => a + b, 0) / validDl.length).toFixed(1)
+      : "--";
+    const avgUl = validUl.length
+      ? (validUl.reduce((a, b) => a + b, 0) / validUl.length).toFixed(1)
+      : "--";
+    if (sumEl) {
+      sumEl.textContent = `Media: Down ${avgDl} Mbps / Up ${avgUl} Mbps (${tests.length} parciais)`;
+    }
+
+    const rowsHtml = tests
+      .map((t) => {
+        const dl = typeof t.download_mbps === "number" ? `${t.download_mbps.toFixed(2)} Mbps` : "--";
+        const ul = typeof t.upload_mbps === "number" ? `${t.upload_mbps.toFixed(2)} Mbps` : "--";
+        const ping = typeof t.ping_ms === "number" ? `${t.ping_ms.toFixed(1)} ms` : "--";
+        const status = t.error
+          ? `<span class="badge badge-danger" title="${escapeHtml(t.error)}">Erro</span>`
+          : `<span class="badge badge-ok">OK</span>`;
+        return `
+          <tr>
+            <td class="mono">${escapeHtml(fmtDateTime(t.ts))}</td>
+            <td class="mono" style="font-weight:600">${escapeHtml(dl)}</td>
+            <td class="mono">${escapeHtml(ul)}</td>
+            <td class="mono">${escapeHtml(ping)}</td>
+            <td class="mono" style="color:var(--text-muted)">${escapeHtml(t.server || "Cloudflare")}</td>
+            <td>${status}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const existingScroll = slot.querySelector(".table-scroll");
+    const existingTbody = existingScroll ? existingScroll.querySelector("tbody") : null;
+    if (existingScroll && existingTbody) {
+      const prevTop = existingScroll.scrollTop;
+      existingTbody.innerHTML = rowsHtml;
+      existingScroll.scrollTop = prevTop;
+      return;
+    }
+
+    slot.innerHTML = `
+      <div class="table-scroll" style="max-height:260px">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Data / Hora</th>
+              <th>Download</th>
+              <th>Upload</th>
+              <th>Ping</th>
+              <th>Servidor</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+    `;
+  },
+
   _renderAll(container, data) {
     const badge = container.querySelector("#netSubnetBadge");
     if (badge) {
@@ -554,9 +679,13 @@ export const redeView = {
 
     this._renderDevices(container, Array.isArray(data.devices) ? data.devices : []);
     this._renderOutages(container, Array.isArray(data.outages) ? data.outages : []);
+    this._renderSpeedTests(container, Array.isArray(data.speed_tests) ? data.speed_tests : []);
   },
 
-  update(container, state) {
+  update(container, state, topic) {
+    if (topic === "stats" && this._lastData) {
+      return;
+    }
     const dialog = container.querySelector("#netDeviceDialog");
     if (dialog && dialog.open) {
       return;

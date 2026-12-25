@@ -289,6 +289,12 @@ def handle_post_network_scan(_ctx: RequestContext, _params: tuple[str, ...]) -> 
     return 200, {"ok": True, **snapshot}
 
 
+def handle_post_network_speedtest(_ctx: RequestContext, _params: tuple[str, ...]) -> tuple[int, dict]:
+    """POST /api/network/speedtest - run an immediate internet speed test."""
+    snapshot = home_network_monitor.run_speed_test()
+    return 200, {"ok": True, **snapshot}
+
+
 def handle_post_network_device(ctx: RequestContext, params: tuple[str, ...]) -> tuple[int, dict]:
     """POST /api/network/devices/<mac> - update nickname and known flag."""
     mac = normalize_mac(unquote(params[0]))

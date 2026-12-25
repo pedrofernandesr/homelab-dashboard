@@ -81,6 +81,19 @@ def init_db() -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS speed_tests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts INTEGER NOT NULL,
+                    download_mbps REAL,
+                    upload_mbps REAL,
+                    ping_ms REAL,
+                    server TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
     except sqlite3.Error:
         pass
 
@@ -414,6 +427,71 @@ def list_internet_outages(limit: int = 30) -> list[dict]:
                 "ended_at": int(r[2]) if r[2] is not None else None,
                 "duration_sec": int(r[3]) if r[3] is not None else None,
                 "detail": r[4] or "",
+            }
+            for r in rows
+        ]
+    except sqlite3.Error:
+        return []
+
+
+def insert_speed_test(
+    download_mbps: float | None,
+    upload_mbps: float | None,
+    ping_ms: float | None,
+    server: str = "",
+    error: str = "",
+    ts: int | None = None,
+    keep: int = 200,
+) -> dict:
+    """Insert a periodic internet speed test result and prune older entries."""
+    now = int(time.time()) if ts is None else int(ts)
+    clean_server = (server or "")[:80]
+    clean_error = (error or "")[:200]
+    try:
+        with _connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO speed_tests (ts, download_mbps, upload_mbps, ping_ms, server, error) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (now, download_mbps, upload_mbps, ping_ms, clean_server, clean_error),
+            )
+            conn.execute(
+                "DELETE FROM speed_tests WHERE id NOT IN ("
+                "SELECT id FROM speed_tests ORDER BY id DESC LIMIT ?"
+                ")",
+                (max(1, int(keep)),),
+            )
+            row_id = int(cur.lastrowid or 0)
+    except sqlite3.Error:
+        row_id = 0
+    return {
+        "id": row_id,
+        "ts": now,
+        "download_mbps": download_mbps,
+        "upload_mbps": upload_mbps,
+        "ping_ms": ping_ms,
+        "server": clean_server,
+        "error": clean_error,
+    }
+
+
+def list_speed_tests(limit: int = 40) -> list[dict]:
+    """Return recent internet speed test results ordered newest first."""
+    try:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT id, ts, download_mbps, upload_mbps, ping_ms, server, error "
+                "FROM speed_tests ORDER BY id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [
+            {
+                "id": int(r[0]),
+                "ts": int(r[1]),
+                "download_mbps": float(r[2]) if r[2] is not None else None,
+                "upload_mbps": float(r[3]) if r[3] is not None else None,
+                "ping_ms": float(r[4]) if r[4] is not None else None,
+                "server": r[5] or "",
+                "error": r[6] or "",
             }
             for r in rows
         ]

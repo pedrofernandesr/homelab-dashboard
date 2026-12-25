@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
 from typing import Callable
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 import csv
 import re
 import socket
@@ -15,9 +17,11 @@ from backend.config import load_telegram_cfg
 from backend.db import (
     close_internet_outage,
     count_network_devices,
+    insert_speed_test,
     insert_system_event,
     list_internet_outages,
     list_network_devices,
+    list_speed_tests,
     mark_stale_devices_offline,
     open_internet_outage,
     upsert_network_device,
@@ -264,6 +268,76 @@ def format_duration(seconds: int | None) -> str:
     return f"{hours}h {rem_mins}m" if rem_mins else f"{hours}h"
 
 
+def measure_internet_speed(
+    download_bytes: int = 15_000_000,
+    upload_bytes: int = 4_000_000,
+    timeout: float = 12.0,
+) -> dict:
+    """Measure download, upload (Mbps) and ping (ms) via Cloudflare Speed Test endpoints."""
+    ping_samples: list[float] = []
+    for _ in range(3):
+        t0 = time.monotonic()
+        try:
+            with socket.create_connection(("1.1.1.1", 443), timeout=2.5):
+                ping_samples.append((time.monotonic() - t0) * 1000.0)
+        except OSError:
+            pass
+    ping_ms = round(sum(ping_samples) / len(ping_samples), 1) if ping_samples else None
+
+    dl_mbps: float | None = None
+    ul_mbps: float | None = None
+    errors: list[str] = []
+
+    dl_req = Request(
+        f"https://speed.cloudflare.com/__down?bytes={max(100_000, int(download_bytes))}",
+        headers={"User-Agent": "HomeLabDashboard/2.0"},
+        method="GET",
+    )
+    try:
+        t0 = time.monotonic()
+        total_read = 0
+        with urlopen(dl_req, timeout=timeout) as resp:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total_read += len(chunk)
+                if time.monotonic() - t0 >= 10.0:
+                    break
+        elapsed = max(0.05, time.monotonic() - t0)
+        if total_read > 0:
+            dl_mbps = round((total_read * 8.0) / (elapsed * 1_000_000.0), 2)
+    except (OSError, URLError, ValueError) as exc:
+        errors.append(f"download: {exc}")
+
+    payload = b"0" * max(100_000, int(upload_bytes))
+    ul_req = Request(
+        "https://speed.cloudflare.com/__up",
+        data=payload,
+        headers={
+            "User-Agent": "HomeLabDashboard/2.0",
+            "Content-Type": "application/octet-stream",
+        },
+        method="POST",
+    )
+    try:
+        t0 = time.monotonic()
+        with urlopen(ul_req, timeout=timeout) as resp:
+            resp.read(1024)
+        elapsed = max(0.05, time.monotonic() - t0)
+        ul_mbps = round((len(payload) * 8.0) / (elapsed * 1_000_000.0), 2)
+    except (OSError, URLError, ValueError) as exc:
+        errors.append(f"upload: {exc}")
+
+    return {
+        "download_mbps": dl_mbps,
+        "upload_mbps": ul_mbps,
+        "ping_ms": ping_ms,
+        "server": "Cloudflare",
+        "error": "; ".join(errors)[:200] if (dl_mbps is None and ul_mbps is None) else "",
+    }
+
+
 def _default_notify(text: str) -> None:
     cfg = load_telegram_cfg()
     if cfg.get("enabled") and cfg.get("bot_token") and cfg.get("chat_id"):
@@ -283,6 +357,7 @@ class HomeNetworkMonitor:
         discover_fn: Callable[[str], list[dict]] = discover_lan_neighbors,
         vendor_fn: Callable[[str], str] = lookup_mac_vendor,
         internet_probe_fn: Callable[[], tuple[bool, float | None, str]] = probe_internet_once,
+        speed_probe_fn: Callable[[], dict] = measure_internet_speed,
         notify_fn: Callable[[str], None] = _default_notify,
         event_logger: Callable[[str, str, str, str], None] = insert_system_event,
         retries: int = 3,
@@ -291,9 +366,10 @@ class HomeNetworkMonitor:
     ) -> None:
         self._subnet_detector = subnet_detector
         self._sweep_fn = sweep_fn
-        self._discover_fn = discover_fn
+        self._discover_fn = discover_lan_neighbors if discover_fn is discover_lan_neighbors else discover_fn
         self._vendor_fn = vendor_fn
         self._internet_probe_fn = internet_probe_fn
+        self._speed_probe_fn = speed_probe_fn
         self._notify_fn = notify_fn
         self._event_logger = event_logger
         self._retries = max(1, int(retries))
@@ -301,11 +377,14 @@ class HomeNetworkMonitor:
         self._offline_after_sec = max(1, int(offline_after_sec))
 
         self._scan_lock = threading.Lock()
+        self._speed_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self.interface: str | None = None
         self.subnet_prefix: str = DEFAULT_SUBNET_PREFIX
         self.last_scan: int | None = None
         self.scanning: bool = False
+        self.speed_testing: bool = False
+        self.last_speed_test: int | None = None
         self.internet_online: bool | None = None
         self.last_internet_check: int | None = None
         self.latency_ms: float | None = None
@@ -424,10 +503,45 @@ class HomeNetworkMonitor:
             "target": target,
         }
 
+    def run_speed_test(self, now: int | None = None) -> dict:
+        """Run an internet speed test and persist the partial result in SQLite."""
+        if not self._speed_lock.acquire(blocking=False):
+            return self.get_snapshot()
+
+        with self._state_lock:
+            self.speed_testing = True
+
+        try:
+            res = self._speed_probe_fn()
+            ts = int(time.time()) if now is None else int(now)
+            dl = res.get("download_mbps")
+            ul = res.get("upload_mbps")
+            ping = res.get("ping_ms")
+            srv = str(res.get("server") or "Cloudflare")
+            err = str(res.get("error") or "")
+            insert_speed_test(dl, ul, ping, server=srv, error=err, ts=ts)
+            with self._state_lock:
+                self.last_speed_test = ts
+            if err:
+                self._event_logger("speed_test", "warn", "internet", f"Speed test falhou: {err}")
+            else:
+                self._event_logger(
+                    "speed_test",
+                    "info",
+                    "internet",
+                    f"Download {dl} Mbps / Upload {ul} Mbps / Ping {ping} ms",
+                )
+            return self.get_snapshot()
+        finally:
+            with self._state_lock:
+                self.speed_testing = False
+            self._speed_lock.release()
+
     def get_snapshot(self) -> dict:
         """Return complete snapshot for /api/network and Telegram /rede."""
         devices = list_network_devices()
         outages = list_internet_outages(30)
+        speed_tests = list_speed_tests(40)
         total = len(devices)
         online_devs = [d for d in devices if d["online"]]
         known_online = sum(1 for d in online_devs if d["known"])
@@ -438,6 +552,7 @@ class HomeNetworkMonitor:
             iface = self.interface
             last_scan = self.last_scan
             scanning = self.scanning
+            speed_testing = self.speed_testing
             internet = {
                 "online": self.internet_online,
                 "latency_ms": self.latency_ms,
@@ -450,6 +565,7 @@ class HomeNetworkMonitor:
             "interface": iface,
             "last_scan": last_scan,
             "scanning": scanning,
+            "speed_testing": speed_testing,
             "internet": internet,
             "summary": {
                 "total": total,
@@ -460,6 +576,7 @@ class HomeNetworkMonitor:
             },
             "devices": devices,
             "outages": outages,
+            "speed_tests": speed_tests,
         }
 
 

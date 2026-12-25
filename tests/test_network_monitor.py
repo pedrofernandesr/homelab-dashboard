@@ -276,6 +276,25 @@ class NetworkMonitorTestCase(TestCase):
             srv.server_close()
             t.join(timeout=3)
 
+    def test_speed_test_persistence_and_snapshot(self) -> None:
+        events: list[tuple] = []
+        mon = nm.HomeNetworkMonitor(
+            speed_probe_fn=lambda: {
+                "download_mbps": 185.4,
+                "upload_mbps": 92.1,
+                "ping_ms": 14.2,
+                "server": "Cloudflare",
+                "error": "",
+            },
+            event_logger=lambda k, l, t, d: events.append((k, l, t, d)),
+        )
+        snap = mon.run_speed_test(now=2000)
+        self.assertEqual(len(snap["speed_tests"]), 1)
+        self.assertAlmostEqual(snap["speed_tests"][0]["download_mbps"], 185.4)
+        self.assertAlmostEqual(snap["speed_tests"][0]["upload_mbps"], 92.1)
+        self.assertAlmostEqual(snap["speed_tests"][0]["ping_ms"], 14.2)
+        self.assertTrue(any(e[0] == "speed_test" for e in events))
+
     def test_zero_emojis_in_network_monitor_files(self) -> None:
         targets = [
             PROJECT_ROOT / "backend" / "db.py",

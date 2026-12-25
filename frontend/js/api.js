@@ -80,6 +80,8 @@ export const api = {
   getNetworkMonitor: () => request("/api/network", { timeoutMs: 8000 }),
   triggerNetworkScan: () =>
     request("/api/network/scan", { method: "POST", timeoutMs: 30000 }),
+  triggerSpeedTest: () =>
+    request("/api/network/speedtest", { method: "POST", timeoutMs: 45000 }),
   updateNetworkDevice: (mac, payload) =>
     request(`/api/network/devices/${encodeURIComponent(mac)}`, {
       method: "POST",
