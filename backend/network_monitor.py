@@ -4,9 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
 from typing import Callable
-from urllib.error import URLError
-from urllib.request import Request, urlopen
 import csv
+import http.client
 import re
 import socket
 import subprocess
@@ -268,12 +267,68 @@ def format_duration(seconds: int | None) -> str:
     return f"{hours}h {rem_mins}m" if rem_mins else f"{hours}h"
 
 
+def _download_worker(byte_limit: int, duration_sec: float, timeout: float) -> tuple[int, float, str]:
+    conn = http.client.HTTPSConnection("speed.cloudflare.com", timeout=timeout)
+    try:
+        conn.request(
+            "GET",
+            f"/__down?bytes={byte_limit}",
+            headers={"User-Agent": "curl/8.5.0"},
+        )
+        resp = conn.getresponse()
+        if resp.status >= 400:
+            return 0, 0.0, f"HTTP {resp.status}"
+        first_chunk = resp.read(65536)
+        if not first_chunk:
+            return 0, 0.0, ""
+        t0 = time.monotonic()
+        total = len(first_chunk)
+        while time.monotonic() - t0 < duration_sec:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+        elapsed = max(0.05, time.monotonic() - t0)
+        return total, elapsed, ""
+    except (OSError, http.client.HTTPException) as exc:
+        return 0, 0.0, str(exc)
+    finally:
+        conn.close()
+
+
+def _upload_worker(payload: bytes, timeout: float) -> tuple[int, float, str]:
+    conn = http.client.HTTPSConnection("speed.cloudflare.com", timeout=timeout)
+    try:
+        conn.connect()
+        t0 = time.monotonic()
+        conn.request(
+            "POST",
+            "/__up",
+            body=payload,
+            headers={
+                "User-Agent": "curl/8.5.0",
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(payload)),
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(1024)
+        elapsed = max(0.05, time.monotonic() - t0)
+        if resp.status >= 400:
+            return 0, 0.0, f"HTTP {resp.status}"
+        return len(payload), elapsed, ""
+    except (OSError, http.client.HTTPException) as exc:
+        return 0, 0.0, str(exc)
+    finally:
+        conn.close()
+
+
 def measure_internet_speed(
-    download_bytes: int = 8_000_000,
-    upload_bytes: int = 3_000_000,
-    timeout: float = 12.0,
+    download_bytes: int = 12_000_000,
+    upload_bytes: int = 1_500_000,
+    timeout: float = 10.0,
 ) -> dict:
-    """Measure download, upload (Mbps) and ping (ms) via Cloudflare Speed Test endpoints."""
+    """Measure multi-stream download, upload (Mbps) and ping (ms) via Cloudflare."""
     ping_samples: list[float] = []
     for _ in range(3):
         t0 = time.monotonic()
@@ -288,46 +343,25 @@ def measure_internet_speed(
     ul_mbps: float | None = None
     errors: list[str] = []
 
-    dl_req = Request(
-        f"https://speed.cloudflare.com/__down?bytes={max(100_000, int(download_bytes))}",
-        headers={"User-Agent": "curl/8.5.0"},
-        method="GET",
-    )
-    try:
-        t0 = time.monotonic()
-        total_read = 0
-        with urlopen(dl_req, timeout=timeout) as resp:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                total_read += len(chunk)
-                if time.monotonic() - t0 >= 10.0:
-                    break
-        elapsed = max(0.05, time.monotonic() - t0)
-        if total_read > 0:
-            dl_mbps = round((total_read * 8.0) / (elapsed * 1_000_000.0), 2)
-    except (OSError, URLError, ValueError) as exc:
-        errors.append(f"download: {exc}")
+    dl_limit = max(100_000, int(download_bytes))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        dl_results = list(pool.map(lambda _: _download_worker(dl_limit, 5.0, timeout), range(4)))
+    dl_rates = [(b * 8.0) / (el * 1_000_000.0) for b, el, err in dl_results if b > 0 and el > 0]
+    if dl_rates:
+        dl_mbps = round(sum(dl_rates), 2)
+    else:
+        dl_errs = [err for _, _, err in dl_results if err]
+        errors.append(f"download: {dl_errs[0] if dl_errs else 'sem dados'}")
 
     payload = b"0" * max(100_000, int(upload_bytes))
-    ul_req = Request(
-        "https://speed.cloudflare.com/__up",
-        data=payload,
-        headers={
-            "User-Agent": "curl/8.5.0",
-            "Content-Type": "application/octet-stream",
-        },
-        method="POST",
-    )
-    try:
-        t0 = time.monotonic()
-        with urlopen(ul_req, timeout=timeout) as resp:
-            resp.read(1024)
-        elapsed = max(0.05, time.monotonic() - t0)
-        ul_mbps = round((len(payload) * 8.0) / (elapsed * 1_000_000.0), 2)
-    except (OSError, URLError, ValueError) as exc:
-        errors.append(f"upload: {exc}")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        ul_results = list(pool.map(lambda _: _upload_worker(payload, timeout), range(3)))
+    ul_rates = [(b * 8.0) / (el * 1_000_000.0) for b, el, err in ul_results if b > 0 and el > 0]
+    if ul_rates:
+        ul_mbps = round(sum(ul_rates), 2)
+    else:
+        ul_errs = [err for _, _, err in ul_results if err]
+        errors.append(f"upload: {ul_errs[0] if ul_errs else 'sem dados'}")
 
     return {
         "download_mbps": dl_mbps,
