@@ -21,6 +21,7 @@ from backend import projects as proj_mod  # noqa: E402
 from backend.http.router import DashboardRequestHandler, QuietThreadingHTTPServer  # noqa: E402
 from backend.wake_on_demand import (  # noqa: E402
     WAKE_STATUS_PATH,
+    WAKE_TRIGGER_PATH,
     WakeManager,
     is_expected_stop,
     is_project_protected,
@@ -198,15 +199,38 @@ class WakeOnDemandTestCase(TestCase):
         )
         mgr.start_proxies()
         try:
+            # Real browser GET returns splash page without starting the container yet
+            st, _, data = _http_req(
+                proxy_port,
+                "GET",
+                "/inicial",
+                headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0"},
+            )
+            self.assertEqual(st, 503)
+            html = data.decode("utf-8")
+            self.assertIn("Iniciando Demo App...", html)
+            self.assertIn(WAKE_TRIGGER_PATH, html)
+            self.assertEqual(start_calls, 0)
+
             results: list[tuple[int, bytes]] = []
             res_lock = threading.Lock()
 
-            def hit() -> None:
-                st, _, data = _http_req(proxy_port, "GET", "/inicial", headers={"Accept": "text/html"})
+            def trigger() -> None:
+                st_t, _, data_t = _http_req(
+                    proxy_port,
+                    "POST",
+                    WAKE_TRIGGER_PATH,
+                    body=b'{"path":"/inicial"}',
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Wake-Trigger": "1",
+                        "User-Agent": "Mozilla/5.0",
+                    },
+                )
                 with res_lock:
-                    results.append((st, data))
+                    results.append((st_t, data_t))
 
-            threads = [threading.Thread(target=hit) for _ in range(5)]
+            threads = [threading.Thread(target=trigger) for _ in range(5)]
             for t in threads:
                 t.start()
             for t in threads:
@@ -214,11 +238,14 @@ class WakeOnDemandTestCase(TestCase):
 
             self.assertEqual(len(results), 5)
             self.assertEqual(start_calls, 1)
-            for st, data in results:
-                self.assertEqual(st, 503)
-                html = data.decode("utf-8")
-                self.assertIn("Iniciando Demo App...", html)
-                self.assertIn('http-equiv="refresh" content="2"', html)
+            for st_t, data_t in results:
+                self.assertEqual(st_t, 202)
+                self.assertTrue(json.loads(data_t.decode("utf-8"))["starting"])
+
+            wake_events = [ev for ev in events if ev[0] == "wake_start"]
+            self.assertEqual(len(wake_events), 1)
+            self.assertIn("/inicial", wake_events[0][3])
+            self.assertIn("Mozilla/5.0", wake_events[0][3])
 
             # While still starting, status endpoint returns ready=false
             st, _, raw = _http_req(proxy_port, "GET", WAKE_STATUS_PATH)
@@ -274,6 +301,53 @@ class WakeOnDemandTestCase(TestCase):
             if srv is not None:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_bots_and_probes_do_not_wake_container(self) -> None:
+        backend_port = _free_port()
+        proxy_port = _free_port()
+        start_calls = 0
+        projects = {
+            "demo": {
+                "name": "Demo App",
+                "dir": str(self.tmp),
+                "port": backend_port,
+                "proxy_port": proxy_port,
+                "on_demand": True,
+                "idle_minutes": 30,
+            }
+        }
+
+        def fake_start(_pid: str) -> tuple[bool, str]:
+            nonlocal start_calls
+            start_calls += 1
+            return True, "OK"
+
+        mgr = WakeManager(
+            projects_loader=lambda: projects,
+            start_fn=fake_start,
+            status_fn=lambda _pid: "stopped",
+            event_logger=lambda *_a: None,
+            bind_host="127.0.0.1",
+        )
+        mgr.start_proxies()
+        try:
+            browser_hdrs = {"Accept": "text/html", "User-Agent": "Mozilla/5.0"}
+            blocked_cases = [
+                ("GET", "/.env", browser_hdrs, 404),
+                ("GET", "/robots.txt", browser_hdrs, 404),
+                ("GET", "/wp-login.php", browser_hdrs, 404),
+                ("HEAD", "/", browser_hdrs, 404),
+                ("GET", "/", {"Accept": "text/html", "User-Agent": "CensysInspect/1.1"}, 404),
+                ("GET", "/", {"Accept": "text/html", "User-Agent": "WhatsApp/2.23"}, 404),
+                ("POST", WAKE_TRIGGER_PATH, {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}, 403),
+            ]
+            for method, path, hdrs, expected_status in blocked_cases:
+                body = b'{"path":"/"}' if method == "POST" else None
+                st, _, _ = _http_req(proxy_port, method, path, body=body, headers=hdrs)
+                self.assertEqual(st, expected_status, f"Failed case: {method} {path} {hdrs}")
+            self.assertEqual(start_calls, 0)
+        finally:
+            mgr.stop_proxies()
 
     def test_on_demand_disabled_returns_503_without_starting(self) -> None:
         backend_port = _free_port()

@@ -21,7 +21,127 @@ DEFAULT_IDLE_MINUTES = 30
 WAKE_READY_TIMEOUT_SEC = 90.0
 WAKE_POLL_INTERVAL_SEC = 0.5
 WAKE_STATUS_PATH = "/__homelab_wake_status"
+WAKE_TRIGGER_PATH = "/__homelab_wake_trigger"
 PROXY_CHUNK_BYTES = 65536
+
+_BOT_UA_MARKERS = (
+    "bot",
+    "crawler",
+    "spider",
+    "censys",
+    "shodan",
+    "zgrab",
+    "masscan",
+    "nmap",
+    "nikto",
+    "sqlmap",
+    "nuclei",
+    "python-requests",
+    "python-urllib",
+    "go-http-client",
+    "curl/",
+    "wget/",
+    "libwww",
+    "scrapy",
+    "headless",
+    "whatsapp",
+    "telegrambot",
+    "facebookexternalhit",
+    "discordbot",
+    "slackbot",
+    "applebot",
+    "bingpreview",
+    "semrush",
+    "ahrefs",
+    "mj12bot",
+    "petalbot",
+    "bytespider",
+    "gptbot",
+    "claudebot",
+    "openai",
+    "perplexity",
+)
+
+_BLOCKED_PATHS = frozenset(
+    {
+        "/robots.txt",
+        "/favicon.ico",
+        "/sitemap.xml",
+        "/ads.txt",
+        "/security.txt",
+    }
+)
+
+_BLOCKED_PREFIXES = (
+    "/.well-known/",
+    "/.git",
+    "/.env",
+    "/wp-",
+    "/phpmyadmin",
+    "/cgi-bin",
+    "/actuator",
+    "/vendor/",
+)
+
+_BLOCKED_EXTENSIONS = (
+    ".php",
+    ".asp",
+    ".aspx",
+    ".jsp",
+    ".sql",
+    ".bak",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".env",
+    ".yml",
+    ".yaml",
+    ".ini",
+    ".conf",
+    ".log",
+    ".ico",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".map",
+    ".txt",
+    ".xml",
+)
+
+
+def _is_bot_user_agent(ua: str) -> bool:
+    clean = (ua or "").strip().lower()
+    if not clean:
+        return True
+    return any(marker in clean for marker in _BOT_UA_MARKERS)
+
+
+def is_bot_or_probe_request(method: str, path: str, headers) -> tuple[bool, str]:
+    """Return (True, reason) when a request to a stopped app looks like a bot, scanner, or asset probe."""
+    if str(method or "").upper() != "GET":
+        return True, f"method:{method}"
+
+    clean_path = (path or "/").lower().split("?", 1)[0]
+    if clean_path in _BLOCKED_PATHS:
+        return True, f"path:{clean_path}"
+    for prefix in _BLOCKED_PREFIXES:
+        if clean_path.startswith(prefix):
+            return True, f"prefix:{prefix}"
+    if clean_path.endswith(_BLOCKED_EXTENSIONS):
+        return True, "ext"
+
+    ua = headers.get("User-Agent", "") if headers is not None else ""
+    if _is_bot_user_agent(ua):
+        return True, "ua"
+
+    accept = (headers.get("Accept", "") if headers is not None else "").lower()
+    if accept and "text/html" not in accept:
+        return True, "accept"
+
+    return False, ""
 
 HOP_BY_HOP_HEADERS = frozenset(
     {
@@ -130,17 +250,23 @@ def probe_backend_http(port: int, host: str = "127.0.0.1", timeout: float = 1.5)
         conn.close()
 
 
-def render_waking_html(app_name: str, original_path: str = "/") -> bytes:
-    """Render a lightweight dark-mode splash page that auto-refreshes every 2 seconds."""
+def render_waking_html(
+    app_name: str,
+    original_path: str = "/",
+    auto_trigger: bool = True,
+) -> bytes:
+    """Render a lightweight dark-mode splash page that triggers wake via JS and polls readiness."""
     safe_name = escape(str(app_name))
     safe_status_url = escape(WAKE_STATUS_PATH)
+    safe_trigger_url = escape(WAKE_TRIGGER_PATH)
     safe_target = escape(original_path or "/")
+    js_target = json.dumps(str(original_path or "/"))
+    js_auto = "true" if auto_trigger else "false"
     doc = f"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="2">
   <meta name="color-scheme" content="dark">
   <title>Iniciando {safe_name}</title>
   <style>
@@ -209,6 +335,17 @@ def render_waking_html(app_name: str, original_path: str = "/") -> bytes:
       display: none;
     }}
     .err.visible {{ display: block; }}
+    .start-btn {{
+      margin-top: 16px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: transparent;
+      color: var(--accent);
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+    }}
     @keyframes spin {{
       to {{ transform: rotate(360deg); }}
     }}
@@ -226,6 +363,11 @@ def render_waking_html(app_name: str, original_path: str = "/") -> bytes:
     <p>O container estava hibernando para economizar memoria. Voce sera redirecionado automaticamente assim que estiver pronto.</p>
     <div class="meta" id="elapsed">Aguardando resposta...</div>
     <div class="err" id="errorBox"></div>
+    <noscript>
+      <form method="POST" action="{safe_trigger_url}">
+        <button type="submit" class="start-btn">Iniciar aplicativo</button>
+      </form>
+    </noscript>
   </main>
   <script>
     (function () {{
@@ -252,7 +394,37 @@ def render_waking_html(app_name: str, original_path: str = "/") -> bytes:
             setTimeout(poll, 2000);
           }});
       }}
-      setTimeout(poll, 1200);
+      function trigger() {{
+        if (!{js_auto}) {{
+          setTimeout(poll, 1200);
+          return;
+        }}
+        fetch("{safe_trigger_url}", {{
+          method: "POST",
+          headers: {{
+            "Content-Type": "application/json",
+            "X-Wake-Trigger": "1"
+          }},
+          body: JSON.stringify({{ path: {js_target} }}),
+          cache: "no-store"
+        }})
+          .then(function (r) {{ return r.json(); }})
+          .then(function (d) {{
+            if (d && d.ready) {{
+              window.location.replace(window.location.href);
+              return;
+            }}
+            if (d && !d.ok && d.message) {{
+              errorBox.textContent = d.message;
+              errorBox.classList.add("visible");
+            }}
+          }})
+          .catch(function () {{}})
+          .finally(function () {{
+            setTimeout(poll, 1200);
+          }});
+      }}
+      trigger();
     }})();
   </script>
 </body>
@@ -445,7 +617,7 @@ class WakeManager:
             "start_error": err,
         }
 
-    def ensure_starting(self, pid: str, meta: dict) -> bool:
+    def ensure_starting(self, pid: str, meta: dict, trigger_info: str = "") -> bool:
         """Trigger a background start for pid if not already starting. Returns True if launched."""
         st = self._get_state(pid)
         with st.lock:
@@ -458,7 +630,9 @@ class WakeManager:
             st.last_activity = now
 
         name = str(meta.get("name", pid))
-        self._event_logger("wake_start", "info", pid, f"Wake-on-Demand iniciando {name}")
+        clean_info = str(trigger_info or "").strip()[:180]
+        detail = f"Wake-on-Demand iniciando {name} ({clean_info})" if clean_info else f"Wake-on-Demand iniciando {name}"
+        self._event_logger("wake_start", "info", pid, detail)
         thread = threading.Thread(
             target=self._wake_worker,
             args=(pid, dict(meta)),
@@ -555,7 +729,7 @@ class WakeManager:
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     return
 
-            def _send_waking(self, meta: dict) -> None:
+            def _send_waking(self, meta: dict, auto_trigger: bool = True) -> None:
                 name = str(meta.get("name", pid))
                 if _prefers_json(self.headers.get("Accept", "")):
                     payload = json.dumps(
@@ -574,13 +748,75 @@ class WakeManager:
                         [("Retry-After", "2")],
                     )
                     return
-                html_bytes = render_waking_html(name, self.path)
+                html_bytes = render_waking_html(name, self.path, auto_trigger=auto_trigger)
                 self._send_bytes(
                     503,
                     html_bytes,
                     "text/html; charset=utf-8",
                     [("Retry-After", "2")],
                 )
+
+            def _handle_trigger_endpoint(self, meta: dict) -> None:
+                if self.command != "POST":
+                    raw = json.dumps({"ok": False, "message": "Metodo nao permitido."}, ensure_ascii=False).encode("utf-8")
+                    self._send_bytes(405, raw, "application/json; charset=utf-8")
+                    return
+
+                on_demand = bool(meta.get("on_demand", False)) and not is_project_protected(pid, meta)
+                if not on_demand:
+                    raw = json.dumps({"ok": False, "message": "Wake-on-Demand desativado."}, ensure_ascii=False).encode("utf-8")
+                    self._send_bytes(403, raw, "application/json; charset=utf-8")
+                    return
+
+                ua = self.headers.get("User-Agent", "")
+                ctype = (self.headers.get("Content-Type", "") or "").lower()
+                is_form = "application/x-www-form-urlencoded" in ctype
+                has_trigger_hdr = self.headers.get("X-Wake-Trigger", "") == "1"
+                if _is_bot_user_agent(ua) or (not has_trigger_hdr and not is_form):
+                    raw = json.dumps({"ok": False, "message": "Requisicao de ativacao recusada."}, ensure_ascii=False).encode("utf-8")
+                    self._send_bytes(403, raw, "application/json; charset=utf-8")
+                    return
+
+                body = b""
+                raw_len = self.headers.get("Content-Length")
+                if raw_len is not None:
+                    try:
+                        length = int(raw_len)
+                    except ValueError:
+                        length = 0
+                    if 0 < length <= 4096:
+                        body = self.rfile.read(length)
+
+                req_path = "/"
+                if body and "application/json" in ctype:
+                    try:
+                        parsed_body = json.loads(body.decode("utf-8"))
+                        if isinstance(parsed_body, dict) and parsed_body.get("path"):
+                            req_path = str(parsed_body["path"])[:80]
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        pass
+
+                if manager._probe_fn(target_port):
+                    if is_form:
+                        self._send_bytes(303, b"", "text/plain; charset=utf-8", [("Location", "/")])
+                    else:
+                        raw = json.dumps({"ok": True, "ready": True, "starting": False}).encode("utf-8")
+                        self._send_bytes(200, raw, "application/json; charset=utf-8")
+                    return
+
+                xff = (self.headers.get("X-Forwarded-For", "") or "").split(",")[0].strip()
+                client_ip = xff or (self.client_address[0] if self.client_address else "?")
+                ua_short = (ua or "").strip()[:60]
+                trigger_info = f"path={req_path} ip={client_ip} ua={ua_short}"
+
+                manager.ensure_starting(pid, meta, trigger_info=trigger_info)
+                manager.touch_activity(pid)
+
+                if is_form:
+                    self._send_bytes(303, b"", "text/plain; charset=utf-8", [("Location", "/")])
+                else:
+                    raw = json.dumps({"ok": True, "ready": False, "starting": True}).encode("utf-8")
+                    self._send_bytes(202, raw, "application/json; charset=utf-8")
 
             def _handle_status_endpoint(self, meta: dict) -> None:
                 st = manager._get_state(pid)
@@ -690,6 +926,9 @@ class WakeManager:
                 if parsed.path == WAKE_STATUS_PATH:
                     self._handle_status_endpoint(meta)
                     return
+                if parsed.path == WAKE_TRIGGER_PATH:
+                    self._handle_trigger_endpoint(meta)
+                    return
 
                 st = manager._get_state(pid)
                 if st.starting:
@@ -699,8 +938,12 @@ class WakeManager:
                             st.start_error = None
                             st.last_activity = time.time()
                     else:
+                        blocked, _reason = is_bot_or_probe_request(self.command, parsed.path, self.headers)
+                        if blocked:
+                            self._send_bytes(404, b"Not Found", "text/plain; charset=utf-8")
+                            return
                         manager.touch_activity(pid)
-                        self._send_waking(meta)
+                        self._send_waking(meta, auto_trigger=False)
                         return
 
                 if self._forward_to_upstream():
@@ -709,9 +952,15 @@ class WakeManager:
                 # Upstream connection failed
                 on_demand = bool(meta.get("on_demand", False)) and not is_project_protected(pid, meta)
                 if on_demand:
-                    manager.ensure_starting(pid, meta)
-                    manager.touch_activity(pid)
-                    self._send_waking(meta)
+                    blocked, _reason = is_bot_or_probe_request(self.command, parsed.path, self.headers)
+                    if blocked:
+                        if _prefers_json(self.headers.get("Accept", "")):
+                            payload = json.dumps({"ok": False, "message": "Not Found"}).encode("utf-8")
+                            self._send_bytes(404, payload, "application/json; charset=utf-8")
+                        else:
+                            self._send_bytes(404, b"Not Found", "text/plain; charset=utf-8")
+                        return
+                    self._send_waking(meta, auto_trigger=True)
                     return
 
                 name = str(meta.get("name", pid))
