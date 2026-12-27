@@ -105,9 +105,70 @@ class EwelinkAutoWakeTestCase(TestCase):
 
         self.assertEqual(mock_open.call_count, 2)
 
+    def test_cloud_v2_reads_live_metrics_and_auto_refreshes(self) -> None:
+        cfg = {
+            "name": "Tomada",
+            "device_id": "1002c72f25",
+            "app_id": "demo_appid",
+            "app_secret": "demo_secret",
+            "region": "us",
+            "at": "expired_at",
+            "rt": "valid_rt",
+        }
+        calls = {"thing": 0, "refresh": 0}
+
+        def fake_fetch(cur_cfg: dict) -> tuple[int, dict | None]:
+            calls["thing"] += 1
+            if cur_cfg.get("at") == "expired_at":
+                return 401, None
+            return 200, {
+                "error": 0,
+                "data": {
+                    "thingList": [
+                        {
+                            "itemData": {
+                                "deviceid": "1002c72f25",
+                                "name": "Tomada",
+                                "params": {
+                                    "switch": "on",
+                                    "power": "3.69",
+                                    "voltage": "210.42",
+                                    "current": "0.06",
+                                    "dayKwh": "0.08",
+                                },
+                            }
+                        }
+                    ]
+                },
+            }
+
+        def fake_refresh(cur_cfg: dict) -> dict | None:
+            calls["refresh"] += 1
+            updated = dict(cur_cfg)
+            updated["at"] = "fresh_at"
+            return updated
+
+        with (
+            mock.patch.object(ewelink, "load_ewelink_cfg", return_value=cfg),
+            mock.patch.object(ewelink, "_fetch_cloud_thing", side_effect=fake_fetch),
+            mock.patch.object(ewelink, "_refresh_cloud_token", side_effect=fake_refresh),
+            mock.patch.object(ewelink, "_browse_ewelink_mdns") as mock_mdns,
+        ):
+            data = ewelink.read_ewelink_plug()
+
+        self.assertIsNotNone(data)
+        self.assertEqual(data["power_w"], 3.69)
+        self.assertEqual(data["voltage_v"], 210.42)
+        self.assertEqual(data["current_a"], 0.06)
+        self.assertEqual(data["day_kwh"], 0.08)
+        self.assertEqual(calls["refresh"], 1)
+        self.assertEqual(calls["thing"], 2)
+        mock_mdns.assert_not_called()
+
     def test_zero_emojis(self) -> None:
         targets = [
             PROJECT_ROOT / "backend" / "collectors" / "ewelink.py",
+            PROJECT_ROOT / "scripts" / "ewelink_login.py",
             PROJECT_ROOT / "tests" / "test_ewelink.py",
         ]
         offenders = {}
