@@ -23,8 +23,8 @@ function fmtRelativeSeen(unixSec) {
   if (!unixSec) return MISSING;
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(unixSec));
   if (diff < 60) return "agora";
-  if (diff < 3600) return `ha ${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `ha ${Math.floor(diff / 3600)}h`;
+  if (diff < 3600) return `há ${Math.floor(diff / 60)}m`;
+  if (diff < 86400) return `há ${Math.floor(diff / 3600)}h`;
   return fmtDateTime(unixSec);
 }
 
@@ -111,7 +111,7 @@ export const redeView = {
       <div class="page-header">
         <div class="page-heading">
           <h1 class="page-title">Rede da Casa</h1>
-          <p class="page-subtitle">Dispositivos ativos na LAN via ARP e historico de estabilidade da internet externa.</p>
+          <p class="page-subtitle">Dispositivos ativos na LAN via ARP e histórico de estabilidade da internet externa.</p>
         </div>
         <div class="page-actions">
           <span class="badge badge-neutral" id="netSubnetBadge">
@@ -168,7 +168,7 @@ export const redeView = {
           <div class="metric-hero">
             <span class="metric-value metric-value-lg" id="netTotalVal">0</span>
           </div>
-          <div class="kpi-meta-line mono truncate" id="netLastScanSub">Ultimo scan: ${MISSING}</div>
+          <div class="kpi-meta-line mono truncate" id="netLastScanSub">Último scan: ${MISSING}</div>
         </section>
       </div>
 
@@ -176,7 +176,7 @@ export const redeView = {
         <section class="card span-8" aria-label="Dispositivos na LAN">
           <div class="card-head">
             <div>
-              <div class="section-label">Inventario</div>
+              <div class="section-label">Inventário</div>
               <h2 class="card-title">Dispositivos na LAN</h2>
             </div>
             <span class="card-sub mono" id="netFilteredCount">0 exibidos</span>
@@ -204,7 +204,7 @@ export const redeView = {
           </div>
         </section>
 
-        <section class="card span-4" aria-label="Historico de Quedas de Internet">
+        <section class="card span-4" aria-label="Histórico de Quedas de Internet">
           <div class="card-head">
             <div>
               <div class="section-label">Estabilidade</div>
@@ -225,7 +225,7 @@ export const redeView = {
               <div class="section-label">Velocidade (1h)</div>
               <h2 class="card-title">Parciais de Internet</h2>
             </div>
-            <span class="card-sub mono" id="netSpeedSummary">Aguardando medicoes...</span>
+            <span class="card-sub mono" id="netSpeedSummary">Aguardando medições...</span>
           </div>
           <div id="netSpeedSlot">
             <div class="skeleton sk-box"></div>
@@ -331,7 +331,7 @@ export const redeView = {
               this._renderAll(container, data);
               showToast({
                 type: "ok",
-                title: "Varredura concluida",
+                title: "Varredura concluída",
                 message: `${data.summary ? data.summary.online : 0} dispositivo(s) online na LAN.`,
               });
             } catch (err) {
@@ -360,7 +360,7 @@ export const redeView = {
               const latest = Array.isArray(data.speed_tests) && data.speed_tests[0];
               showToast({
                 type: latest && latest.error ? "warn" : "ok",
-                title: latest && latest.error ? "Teste parcial ou com falha" : "Teste de velocidade concluido",
+                title: latest && latest.error ? "Teste parcial ou com falha" : "Teste de velocidade concluído",
                 message:
                   latest && !latest.error
                     ? `Down ${latest.download_mbps ?? "--"} Mbps / Up ${latest.upload_mbps ?? "--"} Mbps / Ping ${latest.ping_ms ?? "--"} ms`
@@ -419,7 +419,7 @@ export const redeView = {
               showToast({
                 type: "ok",
                 title: "Logs limpos",
-                message: "Historico de logs do roteador removido.",
+                message: "Histórico de logs do roteador removido.",
               });
               await this._fetchRouterLogs(container);
             } catch (err) {
@@ -625,7 +625,7 @@ export const redeView = {
           <thead>
             <tr>
               <th>Data / Hora</th>
-              <th>Nivel</th>
+              <th>Nível</th>
               <th>Tag</th>
               <th>Mensagem</th>
               <th>Origem</th>
@@ -678,7 +678,7 @@ export const redeView = {
 
     const rowsHtml = filtered
       .map((d) => {
-        const name = d.nickname || d.vendor || "Sem identificacao";
+        const name = d.nickname || d.vendor || "Sem identificação";
         const subVendor = d.nickname && d.vendor ? d.vendor : "";
         const statusBadge = d.online
           ? `<span class="badge badge-ok"><span class="dot dot-ok"></span><span>Online</span></span>`
@@ -742,7 +742,7 @@ export const redeView = {
               <th>IP / MAC</th>
               <th>Status</th>
               <th>Visto</th>
-              <th style="text-align:right">Acao</th>
+              <th style="text-align:right">Ação</th>
             </tr>
           </thead>
           <tbody>
@@ -768,7 +768,7 @@ export const redeView = {
         <div class="empty-state">
           ${iconSvg("shield-check", 26)}
           <div class="empty-title">Nenhuma queda registrada</div>
-          <div class="empty-desc">A conexao externa permaneceu estavel desde o inicio do monitoramento.</div>
+          <div class="empty-desc">A conexão externa permaneceu estável desde o início do monitoramento.</div>
         </div>
       `;
       return;
@@ -808,7 +808,7 @@ export const redeView = {
     if (!slot) return;
 
     if (!tests.length) {
-      if (sumEl) sumEl.textContent = "Sem medicoes ainda";
+      if (sumEl) sumEl.textContent = "Sem medições ainda";
       slot.innerHTML = `
         <div class="empty-state">
           ${iconSvg("activity", 26)}
@@ -828,7 +828,7 @@ export const redeView = {
       ? (validUl.reduce((a, b) => a + b, 0) / validUl.length).toFixed(1)
       : "--";
     if (sumEl) {
-      sumEl.textContent = `Media: Down ${avgDl} Mbps / Up ${avgUl} Mbps (${tests.length} parciais)`;
+      sumEl.textContent = `Média: Down ${avgDl} Mbps / Up ${avgUl} Mbps (${tests.length} parciais)`;
     }
 
     const rowsHtml = tests
@@ -898,7 +898,7 @@ export const redeView = {
       if (inetVal) inetVal.textContent = "Online";
       if (inetSub) {
         const lat = inet.latency_ms !== null && inet.latency_ms !== undefined ? `${inet.latency_ms} ms` : "--";
-        inetSub.textContent = `Latencia ${lat} (${inet.target || "TCP"})`;
+        inetSub.textContent = `Latência ${lat} (${inet.target || "TCP"})`;
       }
     } else if (inet.online === false) {
       if (inetDot) inetDot.className = "dot dot-danger";
@@ -920,7 +920,7 @@ export const redeView = {
     if (onlineSub) onlineSub.textContent = `${sum.known_online} conhecidos / ${sum.offline} offline`;
     if (unknownEl) unknownEl.textContent = String(sum.unknown_online);
     if (totalEl) totalEl.textContent = String(sum.total);
-    if (scanSub) scanSub.textContent = `Ultimo scan: ${fmtDateTime(data.last_scan)}`;
+    if (scanSub) scanSub.textContent = `Último scan: ${fmtDateTime(data.last_scan)}`;
 
     this._renderDevices(container, Array.isArray(data.devices) ? data.devices : []);
     this._renderOutages(container, Array.isArray(data.outages) ? data.outages : []);
