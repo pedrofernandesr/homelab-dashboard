@@ -112,7 +112,7 @@ export const configuracoesView = {
           </div>
 
           <div class="section-label" style="margin-bottom:8px">Eventos Recentes da Tela</div>
-          <div id="cfgScreenEventsSlot"></div>
+          <div id="cfgScreenEventsSlot" class="cfg-screen-events-slot"></div>
         </section>
 
         <div class="span-6 cfg-right-stack">
@@ -506,44 +506,54 @@ export const configuracoesView = {
           </div>
         `;
       } else {
-        evSlot.innerHTML = `
-          <div class="table-scroll" style="max-height:220px">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Origem e Horário</th>
-                  <th style="text-align:right">Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${events
-                  .map((ev) => {
-                    const isOn = ev.state === "on";
-                    let srcText = SOURCE_LABELS[ev.source] || ev.source;
-                    if (typeof ev.source === "string" && ev.source.startsWith("manual_panel:")) {
-                      const ip = ev.source.slice("manual_panel:".length);
-                      srcText = ip ? `Manual (Painel - ${ip})` : "Manual (Painel)";
-                    }
-                    return `
-                      <tr style="height:48px">
-                        <td>
-                          <div style="font-weight:500">${escapeHtml(srcText)}</div>
-                          <div class="mono" style="font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(fmtDateTimeShort(ev.ts))}</div>
-                        </td>
-                        <td style="text-align:right;width:104px">
-                          <span class="badge ${isOn ? "badge-ok" : "badge-warn"}">
-                            <span class="dot ${isOn ? "dot-ok" : "dot-warn"}"></span>
-                            <span>${isOn ? "Acesa" : "Apagada"}</span>
-                          </span>
-                        </td>
-                      </tr>
-                    `;
-                  })
-                  .join("")}
-              </tbody>
-            </table>
-          </div>
-        `;
+        const rowsHtml = events
+          .map((ev) => {
+            const isOn = ev.state === "on";
+            let srcText = SOURCE_LABELS[ev.source] || ev.source;
+            if (typeof ev.source === "string" && ev.source.startsWith("manual_panel:")) {
+              const ip = ev.source.slice("manual_panel:".length);
+              srcText = ip ? `Manual (Painel - ${ip})` : "Manual (Painel)";
+            }
+            return `
+              <tr style="height:48px">
+                <td>
+                  <div style="font-weight:500">${escapeHtml(srcText)}</div>
+                  <div class="mono" style="font-size:var(--fs-12);color:var(--text-muted)">${escapeHtml(fmtDateTimeShort(ev.ts))}</div>
+                </td>
+                <td style="text-align:right;width:104px">
+                  <span class="badge ${isOn ? "badge-ok" : "badge-warn"}">
+                    <span class="dot ${isOn ? "dot-ok" : "dot-warn"}"></span>
+                    <span>${isOn ? "Acesa" : "Apagada"}</span>
+                  </span>
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+
+        const existingScroll = evSlot.querySelector(".table-scroll");
+        const existingTbody = existingScroll ? existingScroll.querySelector("tbody") : null;
+        if (existingScroll && existingTbody) {
+          const prevTop = existingScroll.scrollTop;
+          existingTbody.innerHTML = rowsHtml;
+          existingScroll.scrollTop = prevTop;
+        } else {
+          evSlot.innerHTML = `
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Origem e Horário</th>
+                    <th style="text-align:right">Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rowsHtml}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
       }
     }
 

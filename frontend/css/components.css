@@ -1550,6 +1550,43 @@
   min-width: 0;
 }
 
+.cfg-screen-events-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 220px;
+  width: 100%;
+}
+
+.cfg-screen-events-slot > .table-scroll {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+  height: 100%;
+}
+
+.cfg-screen-events-slot > .empty-state {
+  height: 100%;
+}
+
+@media (max-width: 960px) {
+  .cfg-screen-events-slot {
+    position: static;
+    flex: none;
+    min-height: 0;
+  }
+
+  .cfg-screen-events-slot > .table-scroll {
+    position: static;
+    inset: auto;
+    height: auto;
+    max-height: 280px;
+  }
+
+  .cfg-screen-events-slot > .empty-state {
+    height: auto;
+  }
+}
+
 .monitor-list {
   display: flex;
   flex-direction: column;
