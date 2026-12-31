@@ -149,13 +149,14 @@ def _refresh_cloud_token(cfg: dict) -> dict | None:
         return None
 
     tokens = data["data"]
-    new_at = str(tokens.get("at", "")).strip()
+    new_at = str(tokens.get("accessToken") or tokens.get("at") or "").strip()
     if not new_at:
         return None
     updated = dict(cfg)
     updated["at"] = new_at
-    if tokens.get("rt"):
-        updated["rt"] = str(tokens["rt"]).strip()
+    new_rt = str(tokens.get("refreshToken") or tokens.get("rt") or "").strip()
+    if new_rt:
+        updated["rt"] = new_rt
     updated["at_updated_at"] = int(time.time())
     try:
         save_ewelink_cfg(updated)
